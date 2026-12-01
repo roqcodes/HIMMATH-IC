@@ -17,6 +17,7 @@ import { resolveSaleInrDisplay } from '@/lib/icTransfer/metalSettlement';
 import { isSaleCompleted } from '@/lib/icTransfer/saleUnits';
 import {
   remainingStockWac,
+  resolveWarehouseOpeningBalance,
   simulateWarehouseInventory,
   warehouseOpeningBalanceEvent,
   type WarehouseOpeningBalance,
@@ -240,7 +241,7 @@ export function indexSaleLineProfits(options: {
   sales: ICSale[];
   range?: DateFilterRange;
   warehouseId?: string;
-  warehouses?: Pick<ICWarehouse, 'id' | 'openingStock' | 'openingAed'>[];
+  warehouses?: Pick<ICWarehouse, 'id' | 'openingStock' | 'openingAed' | 'openingInr'>[];
 }): Map<string, SaleLineProfit> {
   const range: DateFilterRange = options.range ?? { startDate: null, endDate: null };
   const scopedPurchases = options.warehouseId
@@ -252,10 +253,10 @@ export function indexSaleLineProfits(options: {
 
   const warehouseIds = new Set<string>();
   const openingByWarehouse = new Map(
-    (options.warehouses ?? []).map(warehouse => [warehouse.id, {
-      units: Number(warehouse.openingStock) || 0,
-      aed: Number(warehouse.openingAed) || 0,
-    }]),
+    (options.warehouses ?? []).map((warehouse) => [
+      warehouse.id,
+      resolveWarehouseOpeningBalance(warehouse) ?? undefined,
+    ]),
   );
   for (const p of scopedPurchases) {
     if (p.warehouseId) warehouseIds.add(p.warehouseId);
@@ -337,7 +338,7 @@ export function computeDealProfit(options: {
   sales: ICSale[];
   range: DateFilterRange;
   warehouseId?: string;
-  warehouses?: Pick<ICWarehouse, 'id' | 'openingStock' | 'openingAed'>[];
+  warehouses?: Pick<ICWarehouse, 'id' | 'openingStock' | 'openingAed' | 'openingInr'>[];
 }): DealProfitSlice {
   const { purchases, sales, range, warehouseId } = options;
   const scopedPurchases = warehouseId
@@ -357,10 +358,10 @@ export function computeDealProfit(options: {
 
   const slices: DealProfitSlice[] = [];
   const openingByWarehouse = new Map(
-    (options.warehouses ?? []).map(warehouse => [warehouse.id, {
-      units: Number(warehouse.openingStock) || 0,
-      aed: Number(warehouse.openingAed) || 0,
-    }]),
+    (options.warehouses ?? []).map((warehouse) => [
+      warehouse.id,
+      resolveWarehouseOpeningBalance(warehouse) ?? undefined,
+    ]),
   );
   for (const id of warehouseIds) {
     slices.push(computeOneWarehouse(id, scopedPurchases, scopedSales, range, openingByWarehouse.get(id)));
@@ -457,13 +458,12 @@ export function remainingIcStockWac(
   warehouseId: string,
   openingStock = 0,
   openingAed = 0,
+  openingInr?: number,
 ): { units: number; rate: number } {
   const whPurchases = purchases.filter(p => p.warehouseId === warehouseId);
   const whSales = sales.filter(s => s.warehouseId === warehouseId && isDealSaleActive(s));
-  const events = buildIcStockInventoryEvents(whPurchases, whSales, undefined, {
-    units: Number(openingStock) || 0,
-    aed: Number(openingAed) || 0,
-  });
+  const opening = resolveWarehouseOpeningBalance({ openingStock, openingAed, openingInr }) ?? undefined;
+  const events = buildIcStockInventoryEvents(whPurchases, whSales, undefined, opening);
   const { pool } = simulateWarehouseInventory(events);
   return {
     units: pool.units,

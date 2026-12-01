@@ -31,6 +31,8 @@ export type ReportFilterBarProps = {
   fundLedgerBook?: 'aed' | 'inr';
   onFundLedgerBook?: (book: 'aed' | 'inr') => void;
   showFundLedgerBookTab?: boolean;
+  warehouseStatementLedger?: 'aed' | 'inr';
+  onWarehouseStatementLedger?: (book: 'aed' | 'inr') => void;
 };
 
 const fieldCell = 'flex min-w-0 flex-col gap-1';
@@ -95,6 +97,8 @@ export default function ReportFilterBar({
   fundLedgerBook,
   onFundLedgerBook,
   showFundLedgerBookTab,
+  warehouseStatementLedger,
+  onWarehouseStatementLedger,
   statementMode = 'account',
 }: ReportFilterBarProps) {
   const patch = (partial: Partial<ReportFilterState>) => onChange({ ...filters, ...partial });
@@ -103,13 +107,14 @@ export default function ReportFilterBar({
     reportView === 'all-vouchers' || reportView === 'd-expenses' || (reportView === 'statement' && statementMode === 'account');
   const showExpenseKind = reportView === 'd-expenses';
   const showTradeFilters = reportView === 'fund-trades' || reportView === 'metal-trades';
-  const showWarehouseFilter =
-    reportView === 'warehouse-pl' || reportView === 'fund-trades' || reportView === 'metal-trades';
+  const showWarehouseFilter = reportView === 'fund-trades' || reportView === 'metal-trades';
   const showPartyFilter =
     (reportView === 'statement' && statementMode === 'account') || reportView === 'fund-trades' || reportView === 'metal-trades';
 
   const activeCount = useMemo(() => countActiveFilters(filters), [filters]);
   const showClear = activeCount > 0;
+
+  const warehouseStatement = reportView === 'warehouse-pl';
 
   const statementBookToggle =
     reportView === 'statement' && statementMode === 'account' && showInrBookTab && onStatementBook ? (
@@ -137,7 +142,20 @@ export default function ReportFilterBar({
       />
     ) : null;
 
-  const bookToggle = statementBookToggle ?? fundBookToggle;
+  const warehouseLedgerToggle =
+    warehouseStatement && onWarehouseStatementLedger ? (
+      <ReportSegmentTabs
+        label="Ledger book"
+        value={warehouseStatementLedger ?? 'inr'}
+        onChange={onWarehouseStatementLedger}
+        options={[
+          { id: 'inr', label: 'INR' },
+          { id: 'aed', label: 'AED' },
+        ]}
+      />
+    ) : null;
+
+  const bookToggle = statementBookToggle ?? fundBookToggle ?? warehouseLedgerToggle;
 
   const selectedAccountDetail =
     accountOptions?.find(o => o.value === (accountId ?? ''))?.detail?.trim() || '';
@@ -145,11 +163,12 @@ export default function ReportFilterBar({
   const statementAccount =
     reportView === 'statement' && statementMode === 'account';
 
-  const filterGridClass = statementAccount
-    ? 'grid w-full grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-12 xl:gap-x-3 xl:gap-y-3'
-    : 'grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4';
+  const filterGridClass =
+    statementAccount || warehouseStatement
+      ? 'grid w-full grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-12 xl:gap-x-3 xl:gap-y-3'
+      : 'grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4';
 
-  const showToolbar = Boolean(bookToggle || showClear || statementAccount);
+  const showToolbar = Boolean(bookToggle || showClear || statementAccount || warehouseStatement);
 
   return (
     <div className="flex min-w-0 flex-col gap-0">
@@ -217,6 +236,28 @@ export default function ReportFilterBar({
                 {'\u00a0'}
               </p>
             )}
+          </div>
+        ) : null}
+
+        {warehouseStatement && warehouseOptions && warehouseOptions.length > 0 ? (
+          <div className={`${fieldCell} sm:col-span-2 xl:col-span-4`}>
+            <span className={icfLabel} id="icf-warehouse-statement-label">
+              Warehouse
+            </span>
+            <div className={controlSlot}>
+              <EntitySearchSelect
+                className="min-w-0 w-full"
+                selectedId={filters.warehouseId}
+                onSelectId={id => patch({ warehouseId: id })}
+                options={warehouseOptions}
+                placeholder="Search warehouse…"
+                inputClassName={icfInput}
+                showDetailLine={false}
+              />
+            </div>
+            <p className="min-h-[1.125rem]" aria-hidden>
+              {'\u00a0'}
+            </p>
           </div>
         ) : null}
 

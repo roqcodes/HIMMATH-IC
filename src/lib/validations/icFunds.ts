@@ -83,6 +83,11 @@ export const warehouseInrLedgerKpisSchema = icFundsDateRangeSchema.extend({
   }
 });
 
+export const reconcileWarehouseInrLedgersSchema = z.object({
+  branchId: nonEmpty,
+  warehouseIds: z.array(z.string().uuid()).min(1).max(50),
+});
+
 const icFundsBooksReportViews = [
   'all-vouchers',
   'cash-bank',
@@ -99,6 +104,10 @@ export const icFundsBooksReportSchema = icFundsDateRangeSchema.extend({
 
 export const icFundProfitLossReportSchema = icFundsDateRangeSchema.extend({
   warehouseId: z.string().optional(),
+});
+
+export const icWarehousePlReportSchema = icFundsDateRangeSchema.extend({
+  warehouseId: z.string().uuid().optional(),
 });
 
 export const icSettlementTradeReportSchema = icFundsDateRangeSchema.extend({

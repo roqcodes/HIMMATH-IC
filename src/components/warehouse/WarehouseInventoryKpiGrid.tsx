@@ -14,6 +14,9 @@ type Props = {
   books: DealBookPair;
   rangeLabel: string;
   inrLedgerStatus?: 'loading' | 'ready' | 'error';
+  inrLedgerLinked?: boolean;
+  inrLedgerLinkPending?: boolean;
+  inrLedgerReconcileAllowed?: boolean;
 };
 
 /** Weighted avg AED **rate** per IC unit (~36), not a dirham amount. */
@@ -85,6 +88,9 @@ export default function WarehouseInventoryKpiGrid({
   books,
   rangeLabel,
   inrLedgerStatus = 'ready',
+  inrLedgerLinked = true,
+  inrLedgerLinkPending = false,
+  inrLedgerReconcileAllowed = true,
 }: Props) {
   const inrValue = (amount: number) =>
     inrLedgerStatus === 'ready' ? <FmtLedgerInr amount={amount} /> : inrLedgerStatus === 'loading' ? 'Loading…' : '—';
@@ -214,17 +220,26 @@ export default function WarehouseInventoryKpiGrid({
             tone={
               Math.abs(books.aed.closing) < 0.005
                 ? 'slate'
-                : books.aed.closing < 0
+                : books.aed.closing > 0
                   ? 'emerald'
-                  : 'amber'
+                  : 'red'
             }
+            sub="incl. P&L"
           />
         </div>
 
         {/* INR Row */}
         {inrLedgerStatus === 'error' ? (
+          <p role="status" className="border-b border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+            Could not load INR ledger for this selection. Refresh the page or contact support if this persists.
+          </p>
+        ) : inrLedgerStatus === 'ready' && !inrLedgerLinked ? (
           <p role="status" className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-            Warehouse INR ledger is unavailable for this selection; reconcile the warehouse INR account.
+            {inrLedgerLinkPending
+              ? 'Linking warehouse INR ledger account…'
+              : !inrLedgerReconcileAllowed
+                ? 'Ledger-linked INR totals are not available on read-only access. Ask an administrator to open this warehouse or link the INR account.'
+                : 'INR ledger account is not linked yet. Save the warehouse profile to link it, or contact support if balances stay at opening only.'}
           </p>
         ) : null}
         <div className="grid grid-cols-2 divide-x divide-slate-100 dark:divide-slate-800 sm:grid-cols-4">
@@ -247,6 +262,7 @@ export default function WarehouseInventoryKpiGrid({
             label="INR Closing" 
             value={inrValue(books.inr.closing)}
             tone={books.inr.closing >= 0 ? 'emerald' : 'red'}
+            sub="incl. metal P&L"
           />
         </div>
       </section>

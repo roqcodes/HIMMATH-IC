@@ -458,7 +458,7 @@ export default function VoucherScreen({
               />
             </div>
             <div className="min-w-0 sm:col-span-1 lg:col-span-2">
-              <label className={icfLabel} htmlFor={`${voucherType}-notes`}>Notes</label>
+              <label className={icfLabel} htmlFor={`${voucherType}-notes`}>Narration</label>
               <input id={`${voucherType}-notes`} className={icfInput} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Narration" />
             </div>
             <div className="sm:col-span-2 lg:col-span-1">
@@ -533,7 +533,7 @@ export default function VoucherScreen({
                 {cashBookEnabled && book === 'INR' ? 'Amount (INR)' : icfLedgerColumnLabel.amount}
               </th>
               <th className={icfTh}>User</th>
-              <th className={icfTh}>Notes</th>
+              <th className={icfTh}>Narration</th>
               <th className={icfTh} />
             </tr>
           </thead>

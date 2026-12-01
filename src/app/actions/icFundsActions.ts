@@ -49,6 +49,7 @@ import { splitTradeReceivablesPayables } from '@/lib/icFunds/voucherPartyAccount
 import {
   purchaseAedTotal,
   remainingStockWac,
+  resolveWarehouseOpeningBalance,
   simulateWarehouseInventory,
   icUnitStockAt,
   icUnitStockThrough,
@@ -73,7 +74,16 @@ import {
 import { sqlExcludeVoidIcSales } from '@/lib/icFunds/icTransferReportFilters';
 import { isMetalAedPayment, normalizeMetalPaymentMethod } from '@/lib/domain/books';
 import { bookedMetalAed, bookedMetalInr } from '@/lib/icTransfer/metalSplit';
-import { ensureLinkedAccount, syncICPurchaseToICFunds, syncICSaleToICFunds } from '@/lib/icFunds/icTransferFundSync';
+import {
+  ensureLinkedAccount,
+  syncICPurchaseToICFunds,
+  syncICSaleToICFunds,
+} from '@/lib/icFunds/icTransferFundSync';
+import {
+  linkWarehouseInrLedgerAccounts,
+  loadWarehouseInrLedgerKpis,
+  type WarehouseInrLedgerKpiRow,
+} from '@/lib/icTransfer/warehouseInrLedgerKpis.server';
 import {
   buildIcStockInventoryEvents,
   isDealSaleActive,
@@ -100,7 +110,10 @@ import {
   VOUCHER_REPORT_MAX,
   INR_VOUCHER_LIST_SELECT_COLUMNS,
   INR_VOUCHER_FROM_SQL as INR_VOUCHER_FROM_SQL_SHARED,
+  STATEMENT_TRANSACTION_BRANCH_NAME_AED_SQL,
+  STATEMENT_TRANSACTION_BRANCH_NAME_SQL,
 } from '@/lib/icFunds/voucherQueries';
+import { formatDealVoucherNotes } from '@/lib/icFunds/voucherNarration';
 import { ActionError } from '@/lib/errors/actionError';
 import {
   buildAccountDetailStats,
@@ -113,7 +126,9 @@ import {
   icFundProfitLossReportSchema,
   icFundsBooksReportSchema,
   icFundsDateRangeSchema,
+  icWarehousePlReportSchema,
   icSettlementTradeReportSchema,
+  reconcileWarehouseInrLedgersSchema,
   warehouseInrLedgerKpisSchema,
   postICFundVoucherSchema,
   updateICFundAccountSchema,
@@ -2042,6 +2057,15 @@ export async function postICFundVoucherAction(input: unknown): Promise<ActionRes
         });
         if (ruleError) throw new Error(ruleError);
         const partyRef = accountingVoucherPartyRef(parsed.data.voucherType, debit, credit);
+        const inrRefId = crypto.randomUUID();
+        const inrNarrationLabel =
+          parsed.data.voucherType === 'payment'
+            ? 'Payment'
+            : parsed.data.voucherType === 'receipt'
+              ? 'Receipt'
+              : parsed.data.voucherType === 'contra'
+                ? 'Contra'
+                : 'Journal';
         const voucherId = await postInrVoucherInTx(client, {
           branchId: HQ_IC_FUNDS_BRANCH_ID,
           voucherType: parsed.data.voucherType,
@@ -2049,10 +2073,10 @@ export async function postICFundVoucherAction(input: unknown): Promise<ActionRes
           debitAccountId: parsed.data.debitAccountId,
           creditAccountId: parsed.data.creditAccountId,
           amount,
-          notes: parsed.data.notes?.trim() ?? '',
+          notes: formatDealVoucherNotes(inrRefId, parsed.data.notes, inrNarrationLabel),
           createdByName: access.user.name ?? access.user.id ?? null,
           referenceType: partyRef?.referenceType ?? null,
-          referenceId: partyRef?.referenceId ?? null,
+          referenceId: partyRef?.referenceId ?? inrRefId,
           managerId: parsed.data.managerId ?? null,
           aedAgentId: parsed.data.aedAgentId?.trim() || null,
         });
@@ -2158,6 +2182,15 @@ export async function postICFundVoucherAction(input: unknown): Promise<ActionRes
       const voucherNo = Number(counter.rows[0]?.last_no) || 1;
       const voucherId = `ICFV-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
       const partyRef = accountingVoucherPartyRef(parsed.data.voucherType, debit, credit);
+      const narrationLabel =
+        parsed.data.voucherType === 'payment'
+          ? 'Payment'
+          : parsed.data.voucherType === 'receipt'
+            ? 'Receipt'
+            : parsed.data.voucherType === 'contra'
+              ? 'Contra'
+              : 'Journal';
+      const voucherNotes = formatDealVoucherNotes(voucherId, parsed.data.notes, narrationLabel);
 
       await client.query(
         `INSERT INTO ic_fund_vouchers (
@@ -2175,7 +2208,7 @@ export async function postICFundVoucherAction(input: unknown): Promise<ActionRes
           parsed.data.debitAccountId,
           parsed.data.creditAccountId,
           amount,
-          parsed.data.notes?.trim() ?? '',
+          voucherNotes,
           access.user.id ?? null,
           access.user.name ?? null,
           access.user.id ?? null,
@@ -2516,8 +2549,7 @@ export async function getICFundStatementAction(params: {
 
     const vRes = await query(
       `SELECT ${VOUCHER_DETAIL_SELECT_COLUMNS},
-         COALESCE(purchase_warehouse.name, sale_warehouse.name, debit_branch.name, credit_branch.name,
-           debit_warehouse.name, credit_warehouse.name, deposit_branch.name) AS transaction_branch_name
+         ${STATEMENT_TRANSACTION_BRANCH_NAME_AED_SQL} AS transaction_branch_name
        ${VOUCHER_FROM_SQL}
        LEFT JOIN ic_purchases statement_purchase
          ON v.reference_type IN ('ic_purchase', 'metal_purchase_aed', 'ic_purchase_inr', 'metal_purchase', 'lab_test_purchase')
@@ -2740,8 +2772,7 @@ export async function getInrFundStatementAction(params: {
 
     const vRes = await query(
       `SELECT v.*,
-         COALESCE(purchase_warehouse.name, sale_warehouse.name, debit_branch.name, credit_branch.name,
-           debit_warehouse.name, credit_warehouse.name) AS transaction_branch_name
+         ${STATEMENT_TRANSACTION_BRANCH_NAME_SQL} AS transaction_branch_name
        FROM (${INR_VOUCHER_DETAIL_SELECT_SQL} WHERE ${clauses.join(' AND ')}) v
        JOIN inr_fund_accounts da ON da.id = v.debit_account_id
        JOIN inr_fund_accounts ca ON ca.id = v.credit_account_id
@@ -2754,13 +2785,23 @@ export async function getInrFundStatementAction(params: {
        LEFT JOIN ic_warehouses purchase_warehouse ON purchase_warehouse.id = statement_purchase.warehouse_id
        LEFT JOIN ic_warehouses sale_warehouse ON sale_warehouse.id = statement_sale.warehouse_id
        LEFT JOIN ic_branches debit_branch
-         ON da.source_type = 'ic_branch' AND debit_branch.id::text = da.source_id
+         ON da.source_type = 'ic_branch'
+        AND (
+          debit_branch.id::text = da.source_id
+          OR 'branch_cash_wh_' || debit_branch.id::text = da.source_id
+        )
        LEFT JOIN ic_branches credit_branch
-         ON ca.source_type = 'ic_branch' AND credit_branch.id::text = ca.source_id
+         ON ca.source_type = 'ic_branch'
+        AND (
+          credit_branch.id::text = ca.source_id
+          OR 'branch_cash_wh_' || credit_branch.id::text = ca.source_id
+        )
        LEFT JOIN ic_warehouses debit_warehouse
-         ON da.source_type = 'ic_warehouse' AND debit_warehouse.id::text = da.source_id
+         ON (da.source_type = 'ic_warehouse' AND debit_warehouse.id::text = da.source_id)
+          OR (da.source_type = 'ic_branch' AND 'branch_cash_wh_' || debit_warehouse.id::text = da.source_id)
        LEFT JOIN ic_warehouses credit_warehouse
-         ON ca.source_type = 'ic_warehouse' AND credit_warehouse.id::text = ca.source_id
+         ON (ca.source_type = 'ic_warehouse' AND credit_warehouse.id::text = ca.source_id)
+          OR (ca.source_type = 'ic_branch' AND 'branch_cash_wh_' || credit_warehouse.id::text = ca.source_id)
        ORDER BY v.voucher_date ASC, v.voucher_no ASC, v.created_at ASC`,
       values,
     );
@@ -3509,7 +3550,7 @@ export async function getICFundProfitLossReportAction(
 export async function getICWarehousePLReportAction(params: unknown): Promise<
   ActionResult<ICWarehousePLReport>
 > {
-  const parsed = icFundsDateRangeSchema.safeParse(params);
+  const parsed = icWarehousePlReportSchema.safeParse(params);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' };
   }
@@ -3517,7 +3558,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
   const access = await requireICFundsAccess(parsed.data.branchId, 'read');
   if (!access.ok) return { success: false, error: access.error };
 
-  const { branchId, startDate, endDate } = parsed.data;
+  const { branchId, startDate, endDate, warehouseId: filterWarehouseId } = parsed.data;
   const isHqLedger = isHqIcFundsBranchId(branchId);
 
   try {
@@ -3559,6 +3600,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
          p.metal_rate_aed_per_g,
          p.metal_payment_method,
          p.created_at,
+         p.notes,
          w.name AS warehouse_name,
          cp.name AS supplier_name
        FROM ic_purchases p
@@ -3588,6 +3630,8 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
          s.metal_purchase_id,
          s.metal_payment_method,
          s.split_aed_paid,
+         s.metal_rate_aed_per_g,
+         s.notes,
          s.created_at AS sale_at,
          w.name AS warehouse_name
        FROM ic_sales s
@@ -3603,7 +3647,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
     );
 
     const warehousesQuery = query(
-      `SELECT w.id, w.name, w.opening_stock, w.opening_aed
+      `SELECT w.id, w.name, w.opening_stock, w.opening_aed, w.opening_inr
        FROM ic_warehouses w
        WHERE true ${branchFilter}`,
       isHqLedger ? [] : [branchId],
@@ -3616,7 +3660,8 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
     ]);
 
     const warehouseMeta = new Map<string, string>();
-    const warehouseOpening = new Map<string, { units: number; aed: number }>();
+    const warehouseOpeningAed = new Map<string, number>();
+    const warehouseOpening = new Map<string, { units: number; aed: number } | undefined>();
     const warehouseInrMovement = new Map<string, { openingUnits: number; unitsIn: number; unitsOut: number; closingUnits: number }>();
     const warehouseIds = warehousesRes.rows.map((row) => String(row.id));
     if (warehouseIds.length) {
@@ -3668,10 +3713,15 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
     for (const row of warehousesRes.rows) {
       const id = String(row.id);
       warehouseMeta.set(id, String(row.name ?? 'Warehouse'));
-      warehouseOpening.set(id, {
-        units: Number(row.opening_stock) || 0,
-        aed: Number(row.opening_aed) || 0,
-      });
+      warehouseOpeningAed.set(id, Number(row.opening_aed) || 0);
+      warehouseOpening.set(
+        id,
+        resolveWarehouseOpeningBalance({
+          openingStock: Number(row.opening_stock) || 0,
+          openingAed: Number(row.opening_aed) || 0,
+          openingInr: Number(row.opening_inr) || 0,
+        }) ?? undefined,
+      );
     }
     const purchasesByWarehouse = new Map<string, ICPurchase[]>();
     const salesByWarehouseForIc = new Map<string, ICSale[]>();
@@ -3702,6 +3752,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
         saleInr: number;
         saleAed: number;
         splitAedPaid: number;
+        metalRateAedPerG: number;
         lotId: string | null;
         paymentMethod: 'INR' | 'AED' | 'SPLIT';
       }>
@@ -3760,11 +3811,13 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
             marginPct: 0,
             settlementMode: 'metal',
             metalWeightG: metalWg,
+            metalRateAedPerG: Number(row.metal_rate_aed_per_g) || 0,
             bookedCurrency: isAedPur ? 'AED' : 'INR',
             referenceId: purchaseId,
             metalDisplayRevenueInr: 0,
             metalDisplayCostInr: purchaseInrForLine,
             metalDisplayProfitInr: 0,
+            notes: row.notes ? String(row.notes) : undefined,
           });
         }
         const metalEv = metalEventsByWarehouse.get(warehouseId) ?? [];
@@ -3813,6 +3866,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           marginPct: 0,
           settlementMode: 'cash',
           referenceId: purchaseId,
+          notes: row.notes ? String(row.notes) : undefined,
         });
       }
     }
@@ -3857,6 +3911,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           saleInr: netMetalInr(Number(row.inr_total) || 0, Number(row.lab_total_inr) || 0),
           saleAed: (Number(row.aed_amount) || 0) + (Number(row.service_charge) || 0),
           splitAedPaid: Number(row.split_aed_paid) || 0,
+          metalRateAedPerG: Number(row.metal_rate_aed_per_g) || 0,
           lotId: row.metal_purchase_id ? String(row.metal_purchase_id) : null,
           paymentMethod:
             tradeLinePaymentFromDb(row.metal_payment_method) === 'SPLIT'
@@ -3897,10 +3952,21 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
       salesByWarehouse.set(warehouseId, sales);
     }
 
+    const saleNotes = new Map<string, string>();
+    for (const row of allSalesRes.rows) {
+      const note = row.notes != null ? String(row.notes).trim() : '';
+      if (note) saleNotes.set(String(row.id), note);
+    }
+
+    const retainedProfitAed = new Map<string, number>();
+    const retainedProfitInr = new Map<string, number>();
+
     const warehouseSummaries = new Map<
       string,
       {
         warehouseName: string;
+        openingAed: number;
+        openingInr: number;
         openingUnits: number;
         unitsIn: number;
         unitsOut: number;
@@ -3974,11 +4040,16 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
 
       for (const sale of salesByWarehouse.get(warehouseId) ?? []) {
         const saleMs = sale.saleAt.getTime();
-        if (periodStartMs != null && saleMs < periodStartMs) continue;
-        if (periodEndMs != null && saleMs > periodEndMs) continue;
-
         const margin = saleMargins.get(sale.id);
         if (!margin) continue;
+        if (periodStartMs != null && saleMs < periodStartMs) {
+          retainedProfitAed.set(
+            warehouseId,
+            (retainedProfitAed.get(warehouseId) ?? 0) + margin.grossProfit,
+          );
+          continue;
+        }
+        if (periodEndMs != null && saleMs > periodEndMs) continue;
 
         lines.push({
           lineKind: 'sale',
@@ -3997,6 +4068,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           marginPct: margin.marginPct,
           settlementMode: 'cash',
           referenceId: sale.id,
+          notes: saleNotes.get(sale.id),
         });
 
         periodSaleUnits += margin.deliveredUnits;
@@ -4007,6 +4079,8 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
 
       warehouseSummaries.set(warehouseId, {
         warehouseName,
+        openingAed: (warehouseOpeningAed.get(warehouseId) ?? 0) + (retainedProfitAed.get(warehouseId) ?? 0),
+        openingInr: retainedProfitInr.get(warehouseId) ?? 0,
         purchaseUnits: Number(pool.units.toFixed(8)),
         purchaseCost: Number(pool.cost.toFixed(2)),
         weightedAvgRate: Number(remainingStockWac(pool).toFixed(2)),
@@ -4022,6 +4096,8 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
     for (const [warehouseId, metalSales] of metalSalesByWarehouse) {
       const existing = warehouseSummaries.get(warehouseId) ?? {
         warehouseName: warehouseMeta.get(warehouseId) ?? 'Warehouse',
+        openingAed: (warehouseOpeningAed.get(warehouseId) ?? 0) + (retainedProfitAed.get(warehouseId) ?? 0),
+        openingInr: retainedProfitInr.get(warehouseId) ?? 0,
         purchaseUnits: 0,
         purchaseCost: 0,
         weightedAvgRate: 0,
@@ -4037,7 +4113,6 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
 
       for (const sale of metalSales) {
         const saleMs = sale.saleAt.getTime();
-        if (periodStartMs != null && saleMs < periodStartMs) continue;
         if (periodEndMs != null && saleMs > periodEndMs) continue;
         const lot = sale.lotId ? metalLots.get(sale.lotId) : undefined;
         const salePay =
@@ -4066,10 +4141,27 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           saleAed: sale.saleAed,
           saleSplitAedPaid: sale.splitAedPaid,
         });
+        if (periodStartMs != null && saleMs < periodStartMs) {
+          retainedProfitAed.set(
+            warehouseId,
+            (retainedProfitAed.get(warehouseId) ?? 0) + (Number(pl.bookedProfitAed) || 0),
+          );
+          retainedProfitInr.set(
+            warehouseId,
+            (retainedProfitInr.get(warehouseId) ?? 0) + (Number(pl.bookedProfitInr) || 0),
+          );
+          continue;
+        }
         metalProfitAed += Number(pl.bookedProfitAed) || 0;
         metalProfitInr += Number(pl.bookedProfitInr) || 0;
         metalSoldG += sale.saleG;
         const isAedMetal = sale.paymentMethod === 'AED';
+        const bookedSaleAed =
+          sale.paymentMethod === 'AED'
+            ? sale.saleAed
+            : sale.paymentMethod === 'SPLIT'
+              ? sale.splitAedPaid
+              : 0;
         lines.push({
           lineKind: 'sale',
           saleId: sale.id,
@@ -4087,17 +4179,24 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           marginPct: 0,
           settlementMode: 'metal',
           metalWeightG: sale.saleG,
+          metalRateAedPerG: sale.metalRateAedPerG,
           bookedCurrency: isAedMetal ? 'AED' : 'INR',
           referenceId: sale.id,
           metalDisplayRevenueInr: pl.saleInr,
           metalDisplayCostInr: pl.purchaseInr,
           metalDisplayProfitInr: pl.profitInr,
           metalDisplayProfitAed: pl.fxProfitAed,
+          bookedSaleAed,
+          bookedPurchaseAed: pl.purchaseAed,
+          notes: saleNotes.get(sale.id),
         });
       }
 
       warehouseSummaries.set(warehouseId, {
         ...existing,
+        openingAed:
+          (warehouseOpeningAed.get(warehouseId) ?? 0) + (retainedProfitAed.get(warehouseId) ?? 0),
+        openingInr: retainedProfitInr.get(warehouseId) ?? 0,
         metalProfitAed: Number(metalProfitAed.toFixed(2)),
         metalProfitInr: Number(metalProfitInr.toFixed(2)),
         metalSoldG: Number(metalSoldG.toFixed(4)),
@@ -4109,6 +4208,8 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
       if (warehouseSummaries.has(warehouseId)) continue;
       warehouseSummaries.set(warehouseId, {
         warehouseName: warehouseMeta.get(warehouseId) ?? 'Warehouse',
+        openingAed: (warehouseOpeningAed.get(warehouseId) ?? 0) + (retainedProfitAed.get(warehouseId) ?? 0),
+        openingInr: retainedProfitInr.get(warehouseId) ?? 0,
         purchaseUnits: 0,
         purchaseCost: 0,
         weightedAvgRate: 0,
@@ -4133,6 +4234,8 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
       .map(([warehouseId, summary]) => ({
         warehouseId,
         warehouseName: summary.warehouseName,
+        openingAed: summary.openingAed,
+        openingInr: summary.openingInr,
         openingUnits: summary.openingUnits,
         unitsIn: summary.unitsIn,
         unitsOut: summary.unitsOut,
@@ -4170,21 +4273,63 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
       )
       .sort((a, b) => a.warehouseName.localeCompare(b.warehouseName));
 
-    const cashLines = lines.filter(l => l.settlementMode !== 'metal');
+    let outWarehouses = warehouses;
+    let outLines = lines;
+
+    const mapSummaryToWarehouse = (
+      warehouseId: string,
+      summary: NonNullable<ReturnType<typeof warehouseSummaries.get>>,
+    ) => ({
+      warehouseId,
+      warehouseName: summary.warehouseName,
+      openingAed: summary.openingAed,
+      openingInr: summary.openingInr,
+      openingUnits: summary.openingUnits,
+      unitsIn: summary.unitsIn,
+      unitsOut: summary.unitsOut,
+      closingUnits: summary.closingUnits,
+      openingMetalG: summary.openingMetalG,
+      metalInG: summary.metalInG,
+      metalOutG: summary.metalOutG,
+      closingMetalG: summary.closingMetalG,
+      purchaseUnits: summary.purchaseUnits,
+      purchaseCost: summary.purchaseCost,
+      weightedAvgRate: summary.weightedAvgRate,
+      saleUnits: summary.saleUnits,
+      revenue: summary.revenue,
+      cogs: summary.cogs,
+      grossProfit: summary.grossProfit,
+      metalProfitAed: summary.metalProfitAed,
+      metalProfitInr: summary.metalProfitInr,
+      metalSoldG: summary.metalSoldG,
+    });
+
+    if (filterWarehouseId) {
+      outLines = lines.filter(l => l.warehouseId === filterWarehouseId);
+      outWarehouses = warehouses.filter(w => w.warehouseId === filterWarehouseId);
+      if (outWarehouses.length === 0) {
+        const summary = warehouseSummaries.get(filterWarehouseId);
+        if (summary) {
+          outWarehouses = [mapSummaryToWarehouse(filterWarehouseId, summary)];
+        }
+      }
+    }
+
+    const cashLines = outLines.filter(l => l.settlementMode !== 'metal');
     const icSaleLines = cashLines.filter(l => l.lineKind === 'sale');
     const totals = {
       saleUnits: Number(icSaleLines.reduce((s, l) => s + l.units, 0).toFixed(4)),
       revenue: Number(icSaleLines.reduce((s, l) => s + l.revenue, 0).toFixed(2)),
       cogs: Number(icSaleLines.reduce((s, l) => s + l.cogs, 0).toFixed(2)),
       grossProfit: Number(icSaleLines.reduce((s, l) => s + l.grossProfit, 0).toFixed(2)),
-      metalProfitAed: Number(warehouses.reduce((s, w) => s + w.metalProfitAed, 0).toFixed(2)),
-      metalProfitInr: Number(warehouses.reduce((s, w) => s + w.metalProfitInr, 0).toFixed(2)),
-      metalSoldG: Number(warehouses.reduce((s, w) => s + w.metalSoldG, 0).toFixed(4)),
+      metalProfitAed: Number(outWarehouses.reduce((s, w) => s + w.metalProfitAed, 0).toFixed(2)),
+      metalProfitInr: Number(outWarehouses.reduce((s, w) => s + w.metalProfitInr, 0).toFixed(2)),
+      metalSoldG: Number(outWarehouses.reduce((s, w) => s + w.metalSoldG, 0).toFixed(4)),
     };
 
     return {
       success: true,
-      data: { lines, warehouses, totals },
+      data: { lines: outLines, warehouses: outWarehouses, totals },
     };
   } catch (err) {
     logger.error({ err }, 'Failed to load warehouse P&L report');
@@ -4213,98 +4358,59 @@ function buildTradeDateFilter(
   return { sql, params, nextIndex: idx };
 }
 
+export type WarehouseInrLedgerKpisActionData = {
+  ledgers: Record<string, WarehouseInrLedgerKpiRow>;
+  unlinkedWarehouseIds: string[];
+  reconcileAllowed: boolean;
+};
+
 /** Read physical INR movements from each warehouse-linked INR ledger account. */
 export async function getWarehouseInrLedgerKpisAction(params: unknown): Promise<
-  ActionResult<Record<string, {
-    opening: number;
-    periodDebit: number;
-    periodCredit: number;
-    closing: number;
-    accountFound: boolean;
-  }>>
+  ActionResult<WarehouseInrLedgerKpisActionData>
 > {
   const parsed = warehouseInrLedgerKpisSchema.safeParse(params);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' };
   }
-  const access = await requireICFundsAccess(parsed.data.branchId, 'read');
-  if (!access.ok) return { success: false, error: access.error };
+  const readAccess = await requireICFundsAccess(parsed.data.branchId, 'read');
+  if (!readAccess.ok) return { success: false, error: readAccess.error };
 
   try {
+    const { startDate, endDate, branchId } = parsed.data;
     const warehouseIds = [...new Set(parsed.data.warehouseIds)];
-    const isHqLedger = isHqIcFundsBranchId(parsed.data.branchId);
-    const warehouseScopeSql = 'AND ($5::boolean OR w.branch_id = $6 OR w.branch_id IS NULL)';
-    const warehouses = await query(
-      `SELECT w.id::text AS warehouse_id, w.opening_inr,
-              a.id AS account_id, a.opening_balance,
-              COALESCE(SUM(CASE
-                WHEN $3::date IS NOT NULL AND v.voucher_date < $3::date THEN
-                  (CASE WHEN v.debit_account_id = a.id THEN v.amount ELSE 0 END)
-                  - (CASE WHEN v.credit_account_id = a.id THEN v.amount ELSE 0 END)
-                ELSE 0 END), 0) AS opening_net,
-              COALESCE(SUM(CASE
-                WHEN ($3::date IS NULL OR v.voucher_date >= $3::date)
-                 AND ($4::date IS NULL OR v.voucher_date <= $4::date)
-                 AND v.debit_account_id = a.id THEN v.amount
-                ELSE 0 END), 0) AS period_debit,
-              COALESCE(SUM(CASE
-                WHEN ($3::date IS NULL OR v.voucher_date >= $3::date)
-                 AND ($4::date IS NULL OR v.voucher_date <= $4::date)
-                 AND v.credit_account_id = a.id THEN v.amount
-                ELSE 0 END), 0) AS period_credit,
-              COALESCE(SUM(CASE
-                WHEN ($4::date IS NULL OR v.voucher_date <= $4::date) THEN
-                  (CASE WHEN v.debit_account_id = a.id THEN v.amount ELSE 0 END)
-                  - (CASE WHEN v.credit_account_id = a.id THEN v.amount ELSE 0 END)
-                ELSE 0 END), 0) AS closing_net
-       FROM ic_warehouses w
-       LEFT JOIN inr_fund_accounts a
-         ON a.branch_id = $2 AND a.source_type = 'ic_warehouse' AND a.source_id = w.id::text
-       LEFT JOIN inr_fund_vouchers v
-         ON v.branch_id = $2 AND v.status = 'active'
-        AND (v.debit_account_id = a.id OR v.credit_account_id = a.id)
-       WHERE w.id = ANY($1::uuid[]) ${warehouseScopeSql}
-       GROUP BY w.id, w.opening_inr, a.id, a.opening_balance`,
-      [
-        warehouseIds,
-        HQ_IC_FUNDS_BRANCH_ID,
-        parsed.data.startDate ?? null,
-        parsed.data.endDate ?? null,
-        isHqLedger,
-        parsed.data.branchId,
-      ],
-    );
-
-    const result: Record<string, {
-      opening: number;
-      periodDebit: number;
-      periodCredit: number;
-      closing: number;
-      accountFound: boolean;
-    }> = {};
-    for (const row of warehouses.rows) {
-      const id = String(row.warehouse_id);
-      const accountFound = Boolean(row.account_id);
-      const opening = accountFound
-        ? (Number(row.opening_balance) || 0) + (Number(row.opening_net) || 0)
-        : Number(row.opening_inr) || 0;
-      const periodDebit = Number(row.period_debit) || 0;
-      const periodCredit = Number(row.period_credit) || 0;
-      const closing = accountFound
-        ? (Number(row.opening_balance) || 0) + (Number(row.closing_net) || 0)
-        : Number(row.opening_inr) || 0;
-      result[id] = {
-        opening: Number(opening.toFixed(2)),
-        periodDebit: Number(periodDebit.toFixed(2)),
-        periodCredit: Number(periodCredit.toFixed(2)),
-        closing: Number(closing.toFixed(2)),
-        accountFound,
-      };
-    }
-    return { success: true, data: result };
+    const writeAccess = await requireICFundsAccess(branchId, 'write');
+    const payload = await loadWarehouseInrLedgerKpis(warehouseIds, branchId, startDate, endDate);
+    return {
+      success: true,
+      data: {
+        ledgers: payload.ledgers,
+        unlinkedWarehouseIds: payload.unlinkedWarehouseIds,
+        reconcileAllowed: writeAccess.ok,
+      },
+    };
   } catch (err) {
     logger.error({ err }, 'Failed to load warehouse INR ledger KPIs');
     return { success: false, error: 'Failed to load warehouse INR balances' };
+  }
+}
+
+/** Explicit INR ledger link for warehouses (write). Safe to call from saves or repair flows. */
+export async function reconcileWarehouseInrLedgersAction(params: unknown): Promise<
+  ActionResult<{ linked: string[]; failed: string[] }>
+> {
+  const parsed = reconcileWarehouseInrLedgersSchema.safeParse(params);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid input' };
+  }
+  const access = await requireICFundsAccess(parsed.data.branchId, 'write');
+  if (!access.ok) return { success: false, error: access.error };
+
+  try {
+    const { linked, failed } = await linkWarehouseInrLedgerAccounts(parsed.data.warehouseIds);
+    return { success: true, data: { linked, failed } };
+  } catch (err) {
+    logger.error({ err }, 'Failed to reconcile warehouse INR ledgers');
+    return { success: false, error: 'Failed to link warehouse INR ledger accounts' };
   }
 }
 
@@ -4382,6 +4488,7 @@ export async function getICSettlementTradeReportAction(params: unknown): Promise
          s.metal_purchase_id,
          s.payment_status,
          s.order_status,
+         s.notes,
          s.customer_name,
          s.order_customer_name,
          s.rejection_remarks,

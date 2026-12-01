@@ -41,6 +41,46 @@ JOIN ic_fund_accounts da ON da.id = v.debit_account_id
 JOIN ic_fund_accounts ca ON ca.id = v.credit_account_id
 `;
 
+const STATEMENT_LOCATION_NAME_COALESCE_BODY = `
+    purchase_warehouse.name,
+    sale_warehouse.name,
+    debit_branch.name,
+    credit_branch.name,
+    debit_warehouse.name,
+    credit_warehouse.name,
+    CASE WHEN da.source_type = 'ic_branch' THEN NULLIF(TRIM(da.name), '') END,
+    CASE WHEN ca.source_type = 'ic_branch' THEN NULLIF(TRIM(ca.name), '') END,
+    CASE WHEN da.source_type = 'ic_warehouse' THEN NULLIF(TRIM(da.name), '') END,
+    CASE WHEN ca.source_type = 'ic_warehouse' THEN NULLIF(TRIM(ca.name), '') END`;
+
+/** INR + AED statements without branch-deposit join (no deposit_branch table). */
+export const STATEMENT_TRANSACTION_BRANCH_NAME_SQL = `
+  COALESCE(${STATEMENT_LOCATION_NAME_COALESCE_BODY}
+  )`;
+
+/** AED HQ book: includes ic_branch_deposits.branch name when joined. */
+export const STATEMENT_TRANSACTION_BRANCH_NAME_AED_SQL = `
+  COALESCE(
+    deposit_branch.name,
+    ${STATEMENT_LOCATION_NAME_COALESCE_BODY}
+  )`;
+
+export const STATEMENT_DEBIT_IC_BRANCH_JOIN = `
+  LEFT JOIN ic_branches debit_branch
+    ON da.source_type = 'ic_branch'
+   AND (
+     debit_branch.id::text = da.source_id
+     OR 'branch_cash_wh_' || debit_branch.id::text = da.source_id
+   )`;
+
+export const STATEMENT_CREDIT_IC_BRANCH_JOIN = `
+  LEFT JOIN ic_branches credit_branch
+    ON ca.source_type = 'ic_branch'
+   AND (
+     credit_branch.id::text = ca.source_id
+     OR 'branch_cash_wh_' || credit_branch.id::text = ca.source_id
+   )`;
+
 /** INR voucher list shape — aliases missing IC Funds user columns for shared mappers. */
 export const INR_VOUCHER_LIST_SELECT_COLUMNS = `
   v.id,

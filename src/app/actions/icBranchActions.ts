@@ -13,6 +13,7 @@ import {
 } from '@/lib/icTransfer/icBranchManagerScope';
 import { z } from 'zod';
 import { entityCodeConflictMessage } from '@/lib/validations/entityCode';
+import { assertIcBranchNameAvailable } from '@/lib/validations/entityUniqueName.server';
 
 async function loadIcBranchById(id: string): Promise<ICBranch | null> {
   const res = await query(`${IC_BRANCH_SELECT} WHERE b.id = $1 LIMIT 1`, [id]);
@@ -53,6 +54,9 @@ export async function dbAddICBranchAction(
     const parsed = branchBodySchema.parse({ name, code, phone, email, address, timezone });
     const mgrErr = await validateIcBranchManagerIds(managerIds);
     if (mgrErr) return { success: false, error: mgrErr };
+
+    const branchNameErr = await assertIcBranchNameAvailable(parsed.name.trim());
+    if (branchNameErr) return { success: false, error: branchNameErr };
 
     const id = crypto.randomUUID();
     await withTransaction(async client => {

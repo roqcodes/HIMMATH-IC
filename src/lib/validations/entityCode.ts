@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { entityPersistConflictMessage } from '@/lib/validations/entityUniqueName';
 
 const entityCodeValueSchema = z.union([
   z.null(),
@@ -21,11 +22,7 @@ export function formatEntitySelectLabel(name: string, code?: string | null): str
   return c ? `${c} · ${name}` : name;
 }
 
+/** Maps Postgres unique violations (name or code) to user-facing copy. */
 export function entityCodeConflictMessage(error: unknown): string | null {
-  if (error && typeof error === 'object' && 'code' in error) {
-    if ((error as { code?: string }).code === '23505') {
-      return 'This code is already in use.';
-    }
-  }
-  return null;
+  return entityPersistConflictMessage(error);
 }

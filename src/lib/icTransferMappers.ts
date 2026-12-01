@@ -209,6 +209,7 @@ export function mapICSaleRow(row: any): ICSale {
     priority: row.priority || undefined,
     fulfillmentHandler: 'hq_admin',
     deliveryImageUrl: row.delivery_image_url || undefined,
+    notes: row.notes ? String(row.notes) : undefined,
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
     labWeightG: lab.labWeightG || null,
     labChargeInrPerG: lab.labChargeInrPerG || null,

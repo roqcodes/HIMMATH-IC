@@ -191,7 +191,10 @@ export function filterWarehouseSummaries(
   search: string,
 ): ICWarehousePLWarehouseSummary[] {
   let out = rows;
-  if (warehouseId) out = out.filter(w => w.warehouseId === warehouseId);
+  if (warehouseId) {
+    // Line search must not drop the selected warehouse's stock / opening summary.
+    return out.filter(w => w.warehouseId === warehouseId);
+  }
   const n = normSearch(search);
   if (n) out = out.filter(w => haystackIncludes(w.warehouseName, n));
   return out;
@@ -215,11 +218,18 @@ export function filterWarehousePlLines(
 
 export function formatReportFilterSummary(
   filters: ReportFilterState,
-  extras?: { period?: string; accountName?: string; book?: string; omitWarehouseCaption?: boolean },
+  extras?: {
+    period?: string;
+    accountName?: string;
+    warehouseName?: string;
+    book?: string;
+    omitWarehouseCaption?: boolean;
+  },
 ): string {
   const parts: string[] = [];
   if (extras?.period) parts.push(extras.period);
   if (extras?.accountName) parts.push(`Account: ${extras.accountName}`);
+  if (extras?.warehouseName) parts.push(`Warehouse: ${extras.warehouseName}`);
   if (extras?.book) parts.push(`Book: ${extras.book}`);
   if (filters.search) parts.push(`Search: "${filters.search.trim()}"`);
   if (filters.warehouseId && !extras?.omitWarehouseCaption) parts.push('Warehouse filter applied');

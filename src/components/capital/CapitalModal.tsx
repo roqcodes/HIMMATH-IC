@@ -190,7 +190,7 @@ export default function CapitalModal({
                 autoFocus
               />
             </AsicFormField>
-            <AsicFormField label="Notes" htmlFor="cap-inv-notes" colSpan={12}>
+            <AsicFormField label="Narration" htmlFor="cap-inv-notes" colSpan={12}>
               <textarea
                 id="cap-inv-notes"
                 className={`${asicTextarea} ${icPurchaseDenseInput} min-h-[4.5rem]`}
@@ -345,7 +345,7 @@ export default function CapitalModal({
                 />
               </AsicFormField>
             ) : null}
-            <AsicFormField label="Notes" htmlFor="cap-mov-notes" colSpan={12}>
+            <AsicFormField label="Narration" htmlFor="cap-mov-notes" colSpan={12}>
               <textarea
                 id="cap-mov-notes"
                 className={`${asicTextarea} ${icPurchaseDenseInput} min-h-[3.5rem]`}

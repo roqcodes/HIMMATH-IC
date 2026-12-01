@@ -1,6 +1,7 @@
 'use client';
 
 import StatementParticularsCell from '@/components/ic-funds/StatementParticularsCell';
+import { displayStatementNarration } from '@/lib/icFunds/voucherNarration';
 import { ASICTableRowsSkeleton } from '@/components/asic/ASICTableSkeleton';
 import { formatTallyAmount, formatTallyBalance, formatTallyVoucherNo, formatVocDate } from '@/lib/icFunds/tallyLedgerPdf';
 import type { ICFundAccount, ICFundStatementLine } from '@/types';
@@ -85,7 +86,9 @@ export default function StatementLedgerTable({
               </td>
             </tr>
           ) : (
-            posted.map((line, i) => (
+            posted.map((line, i) => {
+              const narration = displayStatementNarration(line.notes, line.referenceId);
+              return (
               <tr
                 key={`${line.voucherNo}-${line.date}-${i}`}
                 className={line.status === 'pending' ? 'bg-amber-50/50 dark:bg-amber-950/20' : ''}
@@ -100,7 +103,7 @@ export default function StatementLedgerTable({
                 <td className={`${cell('text-center tabular-nums')}`}>{formatVocDate(line.date)}</td>
                 <td className={cell()}>
                   <StatementParticularsCell slug={slug} line={line} accounts={accounts} />
-                  {line.notes ? <span className="text-slate-500"> — {line.notes}</span> : null}
+                  {narration ? <span className="text-slate-500"> — {narration}</span> : null}
                 </td>
                 <td className={`${cell('text-right tabular-nums')}`}>{formatTallyAmount(line.debit)}</td>
                 <td className={`${cell('text-right tabular-nums')}`}>{formatTallyAmount(line.credit)}</td>
@@ -108,7 +111,8 @@ export default function StatementLedgerTable({
                   {formatTallyBalance(line.balance)}
                 </td>
               </tr>
-            ))
+            );
+            })
           )}
         </tbody>
         {loading ? null : (

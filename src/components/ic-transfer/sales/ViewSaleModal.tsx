@@ -327,6 +327,15 @@ export default function ViewSaleModal({ open, onClose, sale, onEdit, workflowVar
               </div>
             )}
 
+            {liveSale.notes ? (
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Narration</p>
+                <p className="text-sm text-slate-700 mt-0.5 bg-slate-50 p-3 rounded-xl border border-slate-100 whitespace-pre-wrap">
+                  {liveSale.notes}
+                </p>
+              </div>
+            ) : null}
+
             {liveSale.address ? (
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Delivery address</p>

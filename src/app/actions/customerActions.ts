@@ -11,6 +11,7 @@ import { syncICCounterpartyFundAccount } from '@/lib/icFunds/icTransferFundSync'
 import { isHqAdminStaff } from '@/lib/icFunds/hqBranch';
 import { readSectionAccess } from '@/lib/staffSectionPermissions';
 import { entityCodeSchema, entityCodeConflictMessage } from '@/lib/validations/entityCode';
+import { assertCounterpartyNameAvailable } from '@/lib/validations/entityUniqueName.server';
 
 function revalidateCustomerPaths(slug: string) {
   revalidatePath(`/${slug}/customers`);
@@ -185,6 +186,8 @@ export async function saveCustomer(
 
     const branchId = access.branchId!;
     const isNew = !data.id;
+    const customerNameErr = await assertCounterpartyNameAvailable('customer', data.name, data.id ?? null);
+    if (customerNameErr) return { success: false, error: customerNameErr };
     const email = data.email?.trim() || '';
     const password = data.password?.trim() || '';
     const enablePortalLogin = Boolean(data.enablePortalLogin);

@@ -30,7 +30,7 @@ export default function ICTransferModalFormFooter({
   onNotesChange,
   notesDisabled,
   notesId = 'ic-transfer-modal-notes',
-  notesPlaceholder = 'Internal remark…',
+  notesPlaceholder = 'Narration…',
 }: Props) {
   const showNotes = Boolean(onNotesChange);
 
@@ -41,7 +41,7 @@ export default function ICTransferModalFormFooter({
       {showNotes ? (
         <div className="min-w-0 flex-1">
           <label className="sr-only" htmlFor={notesId}>
-            Notes
+            Narration
           </label>
           <textarea
             id={notesId}

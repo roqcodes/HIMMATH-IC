@@ -865,6 +865,7 @@ export interface ICSale {
   priority?: 'High' | 'Normal' | 'Low';
   fulfillmentHandler?: 'hq_admin';
   deliveryImageUrl?: string;
+  notes?: string;
   createdAt?: string;
   labWeightG?: number | null;
   labChargeInrPerG?: number | null;

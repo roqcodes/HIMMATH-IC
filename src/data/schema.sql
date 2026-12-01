@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS public.ic_regions (
     country VARCHAR(255) NOT NULL,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_regions_name_ci
+  ON public.ic_regions (lower(btrim(name)));
 
 CREATE TABLE IF NOT EXISTS public.ic_counterparties (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -90,6 +92,8 @@ CREATE INDEX IF NOT EXISTS idx_ic_counterparties_home_manager
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_counterparties_scope_code
   ON public.ic_counterparties (COALESCE(branch_id, ''), lower(btrim(code)))
   WHERE code IS NOT NULL AND btrim(code) <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_counterparties_kind_name_ci
+  ON public.ic_counterparties (kind, lower(btrim(name)));
 CREATE INDEX IF NOT EXISTS idx_ic_counterparties_branch ON public.ic_counterparties (branch_id);
 
 CREATE TABLE IF NOT EXISTS public.ic_warehouses (
@@ -118,6 +122,9 @@ CREATE INDEX IF NOT EXISTS idx_ic_warehouses_region ON public.ic_warehouses(regi
 CREATE INDEX IF NOT EXISTS idx_ic_warehouses_branch ON public.ic_warehouses(branch_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_warehouses_scope_code
   ON public.ic_warehouses (COALESCE(branch_id, ''), lower(btrim(code)))
+  WHERE code IS NOT NULL AND btrim(code) <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_warehouses_name_ci
+  ON public.ic_warehouses (lower(btrim(name)));
 
 CREATE TABLE IF NOT EXISTS public.ic_warehouse_managers (
     warehouse_id UUID NOT NULL REFERENCES public.ic_warehouses(id) ON DELETE CASCADE,
@@ -142,6 +149,8 @@ CREATE TABLE IF NOT EXISTS public.ic_branches (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_branches_scope_code
   ON public.ic_branches (lower(btrim(code)))
   WHERE code IS NOT NULL AND btrim(code) <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ic_branches_name_ci
+  ON public.ic_branches (lower(btrim(name)));
 
 CREATE TABLE IF NOT EXISTS public.ic_branch_managers (
     branch_id UUID NOT NULL REFERENCES public.ic_branches(id) ON DELETE CASCADE,
@@ -289,6 +298,7 @@ CREATE TABLE IF NOT EXISTS public.ic_sales (
     metal_payment_method VARCHAR(10) CHECK (metal_payment_method IS NULL OR metal_payment_method IN ('INR', 'AED', 'CASH', 'SPLIT')),
     split_inr_paid NUMERIC(15, 2),
     split_aed_paid NUMERIC(15, 2),
+    notes TEXT,
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -501,6 +511,9 @@ ALTER TABLE public.ic_sales
   ADD COLUMN IF NOT EXISTS lab_weight_g NUMERIC(15, 4),
   ADD COLUMN IF NOT EXISTS lab_charge_inr_per_g NUMERIC(15, 4),
   ADD COLUMN IF NOT EXISTS lab_total_inr NUMERIC(15, 2);
+
+ALTER TABLE public.ic_sales
+  ADD COLUMN IF NOT EXISTS notes TEXT;
 
 ALTER TABLE public.ic_purchases DROP CONSTRAINT IF EXISTS ic_purchases_metal_payment_method_check;
 ALTER TABLE public.ic_purchases

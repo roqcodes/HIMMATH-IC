@@ -226,6 +226,7 @@ function computeRow(
       warehouse.id,
       warehouse.openingStock,
       warehouse.openingAed,
+      warehouse.openingInr,
     ),
   };
 }

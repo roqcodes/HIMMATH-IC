@@ -230,7 +230,7 @@ export default function JournalVoucherDetailModal({
 
       {voucher.notes?.trim() ? (
         <div className="mt-4">
-          <ModalDetailRow label="Notes" value={<span className="font-normal text-slate-700">{voucher.notes}</span>} />
+          <ModalDetailRow label="Narration" value={<span className="font-normal text-slate-700">{voucher.notes}</span>} />
         </div>
       ) : null}
     </Modal>

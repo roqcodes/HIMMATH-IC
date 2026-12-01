@@ -209,7 +209,49 @@ export async function ensureInrLinkedAccount(
      LIMIT 1`,
     [branchId, sourceType, sourceId],
   );
-  return again.rows.length > 0 ? String(again.rows[0].id) : null;
+  if (again.rows.length > 0) return String(again.rows[0].id);
+
+  const sameName = await client.query(
+    `SELECT id, source_type, source_id FROM inr_fund_accounts
+     WHERE branch_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
+     LIMIT 1`,
+    [branchId, name.trim()],
+  );
+  if (sameName.rows.length > 0) {
+    const row = sameName.rows[0];
+    if (
+      String(row.source_type ?? '') === sourceType
+      && String(row.source_id ?? '') === sourceId
+    ) {
+      return String(row.id);
+    }
+  }
+
+  const disambiguated = `${name.trim()} · ${sourceId.slice(0, 8)}`;
+  const altId = `INFA-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
+  const altInserted = await insertInrIgnoringUnique(
+    client,
+    'inr_src_acct_alt',
+    `INSERT INTO inr_fund_accounts (
+       id, branch_id, name, account_type, opening_balance, notes, source_type, source_id
+     ) VALUES ($1,$2,$3,'personal',0,'',$4,$5)`,
+    [altId, branchId, disambiguated, sourceType, sourceId],
+  );
+  if (altInserted) return altId;
+
+  const afterAlt = await client.query(
+    `SELECT id FROM inr_fund_accounts
+     WHERE branch_id = $1 AND source_type = $2 AND source_id = $3
+     LIMIT 1`,
+    [branchId, sourceType, sourceId],
+  );
+  if (afterAlt.rows.length > 0) return String(afterAlt.rows[0].id);
+
+  logger.error(
+    { branchId, sourceType, sourceId, name: name.trim() },
+    'Could not create or resolve INR linked account',
+  );
+  return null;
 }
 
 export async function ensureInrWarehouseAccount(
@@ -222,10 +264,25 @@ export async function ensureInrWarehouseAccount(
   );
   const row = warehouse.rows[0];
   if (!row) return null;
+  const label = String(row.name ?? '').trim() || `Warehouse ${warehouseId.slice(0, 8)}`;
   const accountId = await ensureInrLinkedAccount(
-    client, branchId, 'ic_warehouse', warehouseId, `Warehouse: ${String(row.name)}`,
+    client,
+    branchId,
+    'ic_warehouse',
+    warehouseId,
+    `Warehouse: ${label} (${warehouseId.slice(0, 8)})`,
   );
-  if (accountId) await applyInrAccountOpening(client, accountId, Number(row.opening_inr) || 0);
+  if (!accountId) return null;
+  try {
+    await applyInrAccountOpening(client, accountId, Number(row.opening_inr) || 0);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.includes('Opening balance is locked')) {
+      logger.warn({ warehouseId, accountId }, 'Warehouse INR opening left unchanged (ledger has entries)');
+    } else {
+      throw err;
+    }
+  }
   return accountId;
 }
 

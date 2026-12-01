@@ -148,7 +148,7 @@ export default function BooksScreen({
   const [statementBook, setStatementBook] = useState<'aed' | 'inr'>('aed');
   const [fundLedgerBook, setFundLedgerBook] = useState<'aed' | 'inr'>('aed');
   const [profitLossBook, setProfitLossBook] = useState<'aed' | 'inr'>('aed');
-  const [warehouseStatementBook, setWarehouseStatementBook] = useState<'ic' | 'metal'>('ic');
+  const [warehouseStatementLedger, setWarehouseStatementLedger] = useState<'aed' | 'inr'>('inr');
   const [inrAccountId, setInrAccountId] = useState<string | null>(null);
   const [inrStatement, setInrStatement] = useState<{
     opening: number;
@@ -171,16 +171,25 @@ export default function BooksScreen({
   );
 
   const loadWarehousePl = useCallback(async () => {
+    const warehouseId = reportFilters.warehouseId?.trim();
+    if (!warehouseId) {
+      setWarehousePl(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
-    const result = await trackLoading(() => getICWarehousePLReportAction({ branchId, startDate, endDate }));
+    const result = await trackLoading(() =>
+      getICWarehousePLReportAction({ branchId, startDate, endDate, warehouseId }),
+    );
     if (!result.success) {
       await showLoadError('BooksScreen.loadWarehousePl', result.error);
+      setWarehousePl(null);
     } else {
       setWarehousePl(result.data);
     }
     setLoading(false);
-  }, [branchId, endDate, showLoadError, startDate]);
+  }, [branchId, endDate, reportFilters.warehouseId, showLoadError, startDate]);
 
   const loadProfitLoss = useCallback(async () => {
     setLoading(true);
@@ -476,6 +485,17 @@ export default function BooksScreen({
     [reportFilters.search, reportFilters.warehouseId, warehousePl],
   );
 
+  const warehouseExportSummaries = useMemo(
+    () =>
+      warehousePl ? filterWarehouseSummaries(warehousePl.warehouses, reportFilters.warehouseId, '') : [],
+    [reportFilters.warehouseId, warehousePl],
+  );
+
+  const warehouseExportLines = useMemo(
+    () => (warehousePl ? filterWarehousePlLines(warehousePl.lines, reportFilters.warehouseId, '') : []),
+    [reportFilters.warehouseId, warehousePl],
+  );
+
   const activeLedgerBook = useMemo((): 'AED' | 'INR' => {
     if (reportView === 'statement') return statementBook === 'inr' ? 'INR' : 'AED';
     if (
@@ -548,15 +568,21 @@ export default function BooksScreen({
     };
   }, [inrStatement, reportFilters, statement, statementBook]);
 
+  const selectedWarehouseName = useMemo(
+    () => warehouseSearchOptions.find(o => o.value === reportFilters.warehouseId)?.label?.trim() ?? '',
+    [reportFilters.warehouseId, warehouseSearchOptions],
+  );
+
   const exportSubtitle = useMemo(
     () =>
       formatReportFilterSummary(reportFilters, {
         period: periodLabel,
         accountName: activeStatement?.account.name,
+        warehouseName: reportView === 'warehouse-pl' ? selectedWarehouseName : undefined,
         book: statementBook === 'inr' ? 'INR' : undefined,
         omitWarehouseCaption: reportView === 'warehouse-pl' || reportView === 'statement',
       }),
-    [activeStatement?.account.name, periodLabel, reportFilters, reportView, statementBook],
+    [activeStatement?.account.name, periodLabel, reportFilters, reportView, selectedWarehouseName, statementBook],
   );
 
   const reportTitle = reportCatalogTitle(reportView);
@@ -565,7 +591,7 @@ export default function BooksScreen({
     if (reportView === 'statement') {
       if (!activeStatement) return [];
     } else if (reportView === 'warehouse-pl') {
-      if (!warehousePl) return [];
+      if (!reportFilters.warehouseId?.trim() || !warehousePl) return [];
     } else if (reportView === 'profit-loss') {
       if (!plReport) return [];
     } else if (reportView === 'fund-trades' || reportView === 'metal-trades') {
@@ -593,7 +619,10 @@ export default function BooksScreen({
       warehousePl: warehousePl
         ? {
             ...warehousePl,
-            warehouses: filteredWarehouseSummaries,
+            warehouses:
+              filteredWarehouseSummaries.length > 0
+                ? filteredWarehouseSummaries
+                : warehousePl.warehouses,
             lines: filteredWarehouseLines,
           }
         : null,
@@ -616,6 +645,7 @@ export default function BooksScreen({
     filteredWarehouseLines,
     filteredWarehouseSummaries,
     plReport,
+    reportFilters.warehouseId,
     reportView,
     voucherRangeStats,
     warehousePl,
@@ -687,7 +717,7 @@ export default function BooksScreen({
       if (statementMode === 'manager') {
         downloadCsv(
           reportFileName(fileId, 'csv'),
-          ['Date', 'Entry', 'Journal ID', 'From', 'To', 'Book', 'Amount', 'Notes'],
+          ['Date', 'Entry', 'Journal ID', 'From', 'To', 'Book', 'Amount', 'Narration'],
           filteredManagerDealLines.map(line => [
             line.date,
             line.entryLabel,
@@ -749,31 +779,27 @@ export default function BooksScreen({
       downloadCsv(
         reportFileName(fileId, 'csv'),
         [
-          'Warehouse',
-          'Opening units',
-          'In units',
-          'Out units',
-          'Closing units',
-          'Opening g',
-          'In g',
-          'Out g',
-          'Closing g',
-          'IC gross AED',
-          'Metal P&L INR',
+          'Date',
+          'Reference',
+          'Party',
+          'Activity',
+          'Units',
+          'Revenue',
+          'COGS',
+          'Gross profit',
+          'Mode',
         ],
         [
-          ...filteredWarehouseSummaries.map(w => [
-            w.warehouseName,
-            w.openingUnits,
-            w.unitsIn,
-            w.unitsOut,
-            w.closingUnits,
-            w.openingMetalG,
-            w.metalInG,
-            w.metalOutG,
-            w.closingMetalG,
-            w.grossProfit,
-            w.metalProfitInr,
+          ...filteredWarehouseLines.map(l => [
+            l.saleDate,
+            l.referenceId || l.saleId,
+            l.customerName,
+            l.lineKind === 'sale' ? 'Sale' : 'Purchase',
+            l.units,
+            l.revenue,
+            l.cogs,
+            l.grossProfit,
+            l.settlementMode ?? 'cash',
           ]),
         ],
       );
@@ -785,7 +811,7 @@ export default function BooksScreen({
     if (reportView === 'all-vouchers') {
       downloadCsv(
         reportFileName(fileId, 'csv'),
-        ['Date', 'Vch #', 'Type', 'Debit', 'Credit', 'Amount', 'Notes'],
+        ['Date', 'Vch #', 'Type', 'Debit', 'Credit', 'Amount', 'Narration'],
         [
           ...filteredAllVouchers.map(v => [
             v.voucherDate,
@@ -804,7 +830,7 @@ export default function BooksScreen({
     if (reportView === 'd-expenses') {
       downloadCsv(
         reportFileName(fileId, 'csv'),
-        ['Date', 'Vch #', 'Type', 'Debit', 'Credit', 'Amount', 'Notes'],
+        ['Date', 'Vch #', 'Type', 'Debit', 'Credit', 'Amount', 'Narration'],
         [
           ...filteredExpenseRegister.map(v => [
             v.voucherDate,
@@ -963,6 +989,14 @@ export default function BooksScreen({
       return;
     }
     if (reportView === 'warehouse-pl') {
+      if (!reportFilters.warehouseId?.trim()) {
+        await alert({
+          title: 'Select a warehouse',
+          message: 'Choose a warehouse first to view its warehouse statement.',
+          variant: 'info',
+        });
+        return;
+      }
       if (!warehousePl) {
         await alert({
           title: 'No warehouse statement',
@@ -974,9 +1008,9 @@ export default function BooksScreen({
       openWarehouseStatementPreview({
         branchName: branch?.name ?? 'HO',
         periodLabel,
-        book: warehouseStatementBook,
-        warehouses: filteredWarehouseSummaries,
-        lines: filteredWarehouseLines,
+        warehouseName: selectedWarehouseName,
+        warehouses: warehouseExportSummaries,
+        lines: warehouseExportLines,
         documentNo: issueReportDocumentNo('warehouse-pl'),
       });
       return;
@@ -990,8 +1024,8 @@ export default function BooksScreen({
     alert,
     branch?.name,
     exportSubtitle,
-    filteredWarehouseLines,
-    filteredWarehouseSummaries,
+    warehouseExportLines,
+    warehouseExportSummaries,
     managerDealStatement?.managerName,
     periodLabel,
     prepareStatementExportData,
@@ -999,8 +1033,9 @@ export default function BooksScreen({
     reportView,
     statementManagerId,
     statementMode,
+    reportFilters.warehouseId,
+    selectedWarehouseName,
     warehousePl,
-    warehouseStatementBook,
   ]);
 
   const handleExportPdf = useCallback(async () => {
@@ -1034,6 +1069,14 @@ export default function BooksScreen({
       return;
     }
     if (reportView === 'warehouse-pl') {
+      if (!reportFilters.warehouseId?.trim()) {
+        await alert({
+          title: 'Select a warehouse',
+          message: 'Choose a warehouse first to view its warehouse statement.',
+          variant: 'info',
+        });
+        return;
+      }
       if (!warehousePl) {
         await alert({
           title: 'No warehouse statement',
@@ -1045,9 +1088,9 @@ export default function BooksScreen({
       exportWarehouseStatementPdf({
         branchName: branch?.name ?? 'HO',
         periodLabel,
-        book: warehouseStatementBook,
-        warehouses: filteredWarehouseSummaries,
-        lines: filteredWarehouseLines,
+        warehouseName: selectedWarehouseName,
+        warehouses: warehouseExportSummaries,
+        lines: warehouseExportLines,
         documentNo: issueReportDocumentNo('warehouse-pl'),
       });
       return;
@@ -1061,8 +1104,8 @@ export default function BooksScreen({
     alert,
     branch?.name,
     exportSubtitle,
-    filteredWarehouseLines,
-    filteredWarehouseSummaries,
+    warehouseExportLines,
+    warehouseExportSummaries,
     managerDealStatement?.managerName,
     periodLabel,
     prepareStatementExportData,
@@ -1070,11 +1113,20 @@ export default function BooksScreen({
     reportView,
     statementManagerId,
     statementMode,
+    reportFilters.warehouseId,
+    selectedWarehouseName,
     warehousePl,
-    warehouseStatementBook,
   ]);
 
   const handleExportWarehouseXlsx = useCallback(async () => {
+    if (!reportFilters.warehouseId?.trim()) {
+      await alert({
+        title: 'Select a warehouse',
+        message: 'Choose a warehouse first to export its warehouse statement.',
+        variant: 'info',
+      });
+      return;
+    }
     if (!warehousePl) {
       await alert({
         title: 'No warehouse statement',
@@ -1086,12 +1138,12 @@ export default function BooksScreen({
     await exportWarehouseStatementXlsx({
       branchName: branch?.name ?? 'HO',
       periodLabel,
-      book: warehouseStatementBook,
-      warehouses: filteredWarehouseSummaries,
-      lines: filteredWarehouseLines,
+      warehouseName: selectedWarehouseName,
+      warehouses: warehouseExportSummaries,
+      lines: warehouseExportLines,
       documentNo: issueReportDocumentNo('warehouse-pl'),
     });
-  }, [alert, branch?.name, filteredWarehouseLines, filteredWarehouseSummaries, periodLabel, warehousePl, warehouseStatementBook]);
+  }, [alert, branch?.name, periodLabel, reportFilters.warehouseId, selectedWarehouseName, warehouseExportLines, warehouseExportSummaries, warehousePl]);
 
   const headerToolbar = useMemo(
     () => (
@@ -1186,7 +1238,7 @@ export default function BooksScreen({
             <th className={icfTh}>Credit</th>
             <th className={icfThAlign('right')}>{icfLedgerColumnLabel.amount}</th>
             <th className={icfTh}>User</th>
-            <th className={icfTh}>Notes</th>
+            <th className={icfTh}>Narration</th>
           </tr>
         </thead>
         <tbody>
@@ -1272,10 +1324,14 @@ export default function BooksScreen({
               (reportView === 'receivables' ||
                 reportView === 'all-vouchers' ||
                 reportView === 'trial-balance'),
+            warehouseStatementLedger,
+            onWarehouseStatementLedger: setWarehouseStatementLedger,
           }}
         />
 
-        {booksKpiMetrics.length > 0 ? <AsicKpiStrip metrics={booksKpiMetrics} className="mx-4 mb-2 mt-2" /> : null}
+        {booksKpiMetrics.length > 0 && reportView !== 'warehouse-pl' ? (
+          <AsicKpiStrip metrics={booksKpiMetrics} className="mx-4 mb-2 mt-2" />
+        ) : null}
 
         {error ? <p className="px-4 py-2 text-sm text-red-600">{error}</p> : null}
         <div id="icf-report-print">
@@ -1294,7 +1350,7 @@ export default function BooksScreen({
         {loading && reportView === 'profit-loss' && !plReport ? (
           <ASICTableSkeleton framed={false} cols={5} rows={10} />
         ) : null}
-        {loading && reportView === 'warehouse-pl' && !warehousePl ? (
+        {loading && reportView === 'warehouse-pl' && reportFilters.warehouseId?.trim() && !warehousePl ? (
           <ASICTableSkeleton framed={false} cols={9} rows={8} />
         ) : null}
         {loading && (reportView === 'fund-trades' || reportView === 'metal-trades') && !settlementTradeReport ? (
@@ -1395,14 +1451,23 @@ export default function BooksScreen({
             onBookChange={setProfitLossBook}
           />
         ) : null}
-        {warehousePl && reportView === 'warehouse-pl' ? (
-          <WarehouseStatementReport
-            report={warehousePl}
-            warehouses={filteredWarehouseSummaries}
-            lines={filteredWarehouseLines}
-            book={warehouseStatementBook}
-            onBookChange={setWarehouseStatementBook}
-          />
+        {reportView === 'warehouse-pl' ? (
+          !reportFilters.warehouseId?.trim() ? (
+            <p className={`${icfTd} py-8 text-center text-slate-500`}>
+              Choose a warehouse above to load its warehouse statement.
+            </p>
+          ) : warehousePl ? (
+            <WarehouseStatementReport
+              report={warehousePl}
+              warehouses={
+                filteredWarehouseSummaries.length > 0
+                  ? filteredWarehouseSummaries
+                  : warehousePl.warehouses
+              }
+              lines={filteredWarehouseLines}
+              ledgerBook={warehouseStatementLedger}
+            />
+          ) : null
         ) : null}
         {filteredSettlementReport && (reportView === 'fund-trades' || reportView === 'metal-trades') ? (
           <SettlementTradeReport

@@ -306,7 +306,7 @@ export default function AccountDetailScreen() {
           <div className="grid gap-px border-b border-slate-200 bg-slate-200 sm:grid-cols-3">
             {account.notes ? (
               <div className="bg-white px-3 py-2">
-                <p className="text-[11px] font-medium text-slate-500">Notes</p>
+                <p className="text-[11px] font-medium text-slate-500">Narration</p>
                 <p className="mt-0.5 text-sm text-slate-800">{account.notes}</p>
               </div>
             ) : null}

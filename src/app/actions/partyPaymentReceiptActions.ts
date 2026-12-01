@@ -19,6 +19,7 @@ import {
 } from '@/lib/ledgers/inr/inrFundSync';
 import { postPartyPaymentReceiptSchema } from '@/lib/validations/partyPaymentReceipt';
 import type { ICFundAccountType } from '@/types';
+import { formatDealVoucherNotes } from '@/lib/icFunds/voucherNarration';
 
 export type PartyPaymentReceiptResult = { voucherId: string; book: 'AED' | 'INR' };
 
@@ -132,6 +133,11 @@ export async function postPartyPaymentReceiptAction(
         );
         const voucherNo = Number(counter.rows[0]?.last_no) || 1;
         const voucherId = `ICFV-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
+        const voucherNotes = formatDealVoucherNotes(
+          voucherId,
+          notes,
+          voucherType === 'payment' ? 'Payment' : 'Receipt',
+        );
 
         await client.query(
           `INSERT INTO ic_fund_vouchers (
@@ -149,7 +155,7 @@ export async function postPartyPaymentReceiptAction(
             debitAccountId,
             creditAccountId,
             amount,
-            notes?.trim() ?? '',
+            voucherNotes,
             access.user.id ?? null,
             access.user.name ?? null,
             access.user.id ?? null,
@@ -195,6 +201,12 @@ export async function postPartyPaymentReceiptAction(
       const debitAccountId = voucherType === 'receipt' ? warehouseInrId : customerInrId;
       const creditAccountId = voucherType === 'receipt' ? customerInrId : warehouseInrId;
 
+      const referenceId = crypto.randomUUID();
+      const voucherNotes = formatDealVoucherNotes(
+        referenceId,
+        notes,
+        voucherType === 'payment' ? 'Payment' : 'Receipt',
+      );
       const voucherId = await postInrVoucherInTx(client, {
         branchId: HQ_IC_FUNDS_BRANCH_ID,
         voucherType,
@@ -202,10 +214,10 @@ export async function postPartyPaymentReceiptAction(
         debitAccountId,
         creditAccountId,
         amount,
-        notes: notes?.trim() ?? '',
+        notes: voucherNotes,
         createdByName: access.user.name ?? access.user.id ?? null,
         referenceType: 'party_pr',
-        referenceId: crypto.randomUUID(),
+        referenceId,
         managerId,
         aedAgentId,
       });

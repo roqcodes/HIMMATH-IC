@@ -19,6 +19,7 @@ import { loadBranchTimeZoneInTx } from '@/lib/branchTimeZoneDb';
 import { ledgerVoucherDateFromInstant } from '@/lib/toIsoDateString';
 import { roundLedgerAmount } from '@/lib/icFunds/currencyPolicy';
 import { HQ_IC_FUNDS_BRANCH_ID } from '@/lib/icFunds/hqBranch';
+import { formatDealVoucherNotes } from '@/lib/icFunds/voucherNarration';
 import type { BranchDepositKpis } from '@/lib/icTransfer/branchDepositKpis';
 import type { ICBranchDeposit } from '@/types';
 
@@ -145,10 +146,11 @@ export async function createBranchDepositAction(
           throw new Error('Could not resolve IC Funds accounts for branch deposit');
         }
 
-        const notes =
-          parsed.settlementMode === 'metal'
-            ? `Metal deposit at ${deskName} · ${parsed.metalWeightG ?? 0}g · ${depositId.slice(0, 8)}`
-            : `AED deposit at ${deskName} · ${depositId.slice(0, 8)}`;
+        const notes = formatDealVoucherNotes(
+          depositId,
+          parsed.notes,
+          parsed.settlementMode === 'metal' ? 'Metal deposit' : 'Deposit',
+        );
 
         await postVoucherInTx(client, {
           branchId: HQ_IC_FUNDS_BRANCH_ID,

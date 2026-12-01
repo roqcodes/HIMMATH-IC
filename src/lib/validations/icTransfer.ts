@@ -304,6 +304,7 @@ const saleFieldsSchema = z.object({
   labWeightG: z.number().nonnegative().optional().nullable(),
   labChargeInrPerG: z.number().nonnegative().optional().nullable(),
   labTotalInr: z.number().nonnegative().optional().nullable(),
+  notes: z.string().optional().nullable(),
   createdAt: z.string().datetime().optional(),
 });
 

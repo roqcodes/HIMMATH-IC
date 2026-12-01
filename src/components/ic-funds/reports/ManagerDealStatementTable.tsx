@@ -34,7 +34,7 @@ export default function ManagerDealStatementTable({
               <th className={icfTh}>To</th>
               <th className={icfTh}>Book</th>
               <th className={icfThAlign('right')}>Amount</th>
-              <th className={icfTh}>Notes</th>
+              <th className={icfTh}>Narration</th>
             </tr>
           </thead>
           <tbody>

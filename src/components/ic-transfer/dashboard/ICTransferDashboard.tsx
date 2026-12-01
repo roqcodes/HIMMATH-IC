@@ -18,6 +18,10 @@ import {
   dealPurchaseAed,
   dealSaleAed,
 } from '@/lib/icTransfer/dealBookKpis';
+import {
+  applyMetalProfitToInrLedger,
+  computeWarehouseTradingCapital,
+} from '@/lib/icTransfer/warehouseTradingCapital';
 import ICTransferDateFilterBar from '@/components/ic-transfer/shared/ICTransferDateFilterBar';
 import { useICTransferRegionFilter } from '@/components/ic-transfer/shared/ICTransferFilterProvider';
 import { matchesSaleRegionFilter, matchesSelectedRegions } from '@/lib/icTransfer/regionFilter';
@@ -208,7 +212,12 @@ export default function ICTransferDashboard() {
         && matchesSelectedRegions(w.regionId, selectedRegionIds),
     );
   }, [icWarehouses, selectedRegionIds, branchSlug, branches, allBranches, currentSlug]);
-  const { data: warehouseInrLedgers, status: inrLedgerStatus } = useWarehouseInrLedgerKpis({
+  const {
+    data: warehouseInrLedgers,
+    status: inrLedgerStatus,
+    linkPending: inrLedgerLinkPending,
+    reconcileAllowed: inrLedgerReconcileAllowed,
+  } = useWarehouseInrLedgerKpis({
     branchId: branchSlug
       ? (branches.find(b => b.slug === currentSlug)?.id || allBranches.find(b => b.slug === currentSlug)?.id || HQ_IC_FUNDS_BRANCH_ID)
       : HQ_IC_FUNDS_BRANCH_ID,
@@ -217,10 +226,16 @@ export default function ICTransferDashboard() {
     endDate: range.endDate,
   });
   const dealBookKpis = useMemo(
-    () => computeCombinedTradeBookKpis(scopedPurchasesForKpi, scopedSalesForKpi, range, {
-      aed: warehousesForKpi.reduce((sum, w) => sum + (Number(w.openingAed) || 0), 0),
-      inr: warehousesForKpi.reduce((sum, w) => sum + (Number(w.openingInr) || 0), 0),
-    }),
+    () => computeCombinedTradeBookKpis(
+      scopedPurchasesForKpi,
+      scopedSalesForKpi,
+      range,
+      {
+        aed: warehousesForKpi.reduce((sum, w) => sum + (Number(w.openingAed) || 0), 0),
+        inr: warehousesForKpi.reduce((sum, w) => sum + (Number(w.openingInr) || 0), 0),
+      },
+      warehousesForKpi,
+    ),
     [scopedPurchasesForKpi, scopedSalesForKpi, range, warehousesForKpi],
   );
   const tradeBookKpis = useMemo(() => {
@@ -234,8 +249,17 @@ export default function ICTransferDashboard() {
       }),
       { opening: 0, periodDebit: 0, periodCredit: 0, closing: 0, accountFound: true },
     );
-    return { ...dealBookKpis, inr };
-  }, [dealBookKpis, warehouseInrLedgers]);
+    const capital = computeWarehouseTradingCapital({
+      purchases: scopedPurchasesForKpi,
+      sales: scopedSalesForKpi,
+      range,
+      warehouses: warehousesForKpi,
+    });
+    return {
+      ...dealBookKpis,
+      inr: applyMetalProfitToInrLedger(inr, capital.metalInrBefore, capital.metalInrThrough),
+    };
+  }, [dealBookKpis, warehouseInrLedgers, scopedPurchasesForKpi, scopedSalesForKpi, range, warehousesForKpi]);
 
   const tradeCountHint = useMemo(() => {
     const p = countPurchasesInRange(scopedPurchasesForKpi, range);
@@ -450,6 +474,9 @@ export default function ICTransferDashboard() {
         flow="combined"
         countHint={tradeCountHint}
         inrLedgerStatus={inrLedgerStatus}
+        inrLedgerLinked={'accountFound' in tradeBookKpis.inr ? tradeBookKpis.inr.accountFound !== false : true}
+        inrLedgerLinkPending={inrLedgerLinkPending}
+        inrLedgerReconcileAllowed={inrLedgerReconcileAllowed}
       />
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">

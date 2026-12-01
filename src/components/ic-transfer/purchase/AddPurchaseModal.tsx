@@ -642,8 +642,7 @@ export default function AddPurchaseModal({
           notes={notes}
           onNotesChange={setNotes}
           notesDisabled={isSubmitting}
-          notesId="purchase-notes"
-          notesPlaceholder="Internal remark…"
+          notesId="purchase-narration"
         />
       }
     >

@@ -8,6 +8,7 @@ import {
   type TallyLedgerLine,
   type TallyLedgerPdfData,
 } from '@/lib/icFunds/tallyLedgerPdf';
+import { displayStatementNarration } from '@/lib/icFunds/voucherNarration';
 import type { ICFundAccount, ICFundStatementLine } from '@/types';
 
 export type StatementOfAccountExportData = {
@@ -40,7 +41,8 @@ function partyCode(account: ICFundAccount): string {
 }
 
 function narrationFor(line: ICFundStatementLine): string {
-  const parts = [line.particulars, line.notes].map(s => String(s || '').trim()).filter(Boolean);
+  const notes = displayStatementNarration(line.notes, line.referenceId);
+  const parts = [line.particulars, notes].map(s => String(s || '').trim()).filter(Boolean);
   return parts.join(' - ') || '-';
 }
 

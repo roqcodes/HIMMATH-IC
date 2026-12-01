@@ -125,7 +125,7 @@ export default function LocationPartyPrVouchersPanel({
               <th className={icfTh}>Manager</th>
               <th className={icfTh}>Customer</th>
               <th className={icfThAlign('right')}>Amount</th>
-              <th className={icfTh}>Notes</th>
+              <th className={icfTh}>Narration</th>
             </tr>
           </thead>
           <tbody>

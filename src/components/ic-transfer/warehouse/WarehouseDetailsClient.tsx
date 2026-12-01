@@ -7,6 +7,10 @@ import WarehouseModal from '@/components/ic-transfer/settings/WarehouseModal';
 import { findWarehouseByRouteParam } from '@/lib/icTransfer/warehouseSlug';
 import { computeSingleWarehouseMetrics } from '@/lib/icTransfer/warehouseMatrixMetrics';
 import { computeCombinedTradeBookKpis } from '@/lib/icTransfer/dealBookKpis';
+import {
+  applyMetalProfitToInrLedger,
+  computeWarehouseTradingCapital,
+} from '@/lib/icTransfer/warehouseTradingCapital';
 import { HQ_IC_FUNDS_BRANCH_ID } from '@/lib/icFunds/hqBranch';
 import { useWarehouseInrLedgerKpis } from '@/lib/icTransfer/useWarehouseInrLedgerKpis';
 import WarehouseInventoryKpiGrid from '@/components/warehouse/WarehouseInventoryKpiGrid';
@@ -115,13 +119,24 @@ export default function WarehouseDetailsClient({
   );
 
   const dealBookKpis = useMemo(
-    () => computeCombinedTradeBookKpis(warehousePurchases, warehouseSales, range, {
-      aed: warehouse?.openingAed,
-      inr: warehouse?.openingInr,
-    }),
-    [warehousePurchases, warehouseSales, range, warehouse?.openingAed, warehouse?.openingInr],
+    () => computeCombinedTradeBookKpis(
+      warehousePurchases,
+      warehouseSales,
+      range,
+      {
+        aed: warehouse?.openingAed,
+        inr: warehouse?.openingInr,
+      },
+      warehouse ? [warehouse] : [],
+    ),
+    [warehousePurchases, warehouseSales, range, warehouse],
   );
-  const { data: warehouseInrLedgers, status: inrLedgerStatus } = useWarehouseInrLedgerKpis({
+  const {
+    data: warehouseInrLedgers,
+    status: inrLedgerStatus,
+    linkPending: inrLedgerLinkPending,
+    reconcileAllowed: inrLedgerReconcileAllowed,
+  } = useWarehouseInrLedgerKpis({
     branchId: portalMode === 'branch' && warehouse?.branchId
       ? warehouse.branchId
       : HQ_IC_FUNDS_BRANCH_ID,
@@ -130,16 +145,32 @@ export default function WarehouseDetailsClient({
     endDate: range.endDate,
     refreshKey: inrLedgerRefreshToken + prRefreshToken,
   });
-  const tradeBookKpis = useMemo(() => ({
-    ...dealBookKpis,
-    inr: warehouseInrLedgers[warehouse?.id ?? ''] ?? {
+  const tradeBookKpis = useMemo(() => {
+    const ledger = warehouseInrLedgers[warehouse?.id ?? ''] ?? {
       opening: 0,
       periodDebit: 0,
       periodCredit: 0,
       closing: 0,
       accountFound: false,
-    },
-  }), [dealBookKpis, warehouseInrLedgers, warehouse?.id]);
+    };
+    const capital = computeWarehouseTradingCapital({
+      purchases: warehousePurchases,
+      sales: warehouseSales,
+      range,
+      warehouses: warehouse ? [warehouse] : [],
+    });
+    return {
+      ...dealBookKpis,
+      inr: applyMetalProfitToInrLedger(ledger, capital.metalInrBefore, capital.metalInrThrough),
+    };
+  }, [
+    dealBookKpis,
+    warehouseInrLedgers,
+    warehouse,
+    warehousePurchases,
+    warehouseSales,
+    range,
+  ]);
 
   const purchaseBranchId =
     portalMode === 'branch' && warehouse?.branchId ? warehouse.branchId : undefined;
@@ -239,6 +270,9 @@ export default function WarehouseDetailsClient({
         books={tradeBookKpis}
         rangeLabel={rangeLabel}
         inrLedgerStatus={inrLedgerStatus}
+        inrLedgerLinked={warehouseInrLedgers[warehouse.id]?.accountFound !== false}
+        inrLedgerLinkPending={inrLedgerLinkPending}
+        inrLedgerReconcileAllowed={inrLedgerReconcileAllowed}
       />
       <WarehouseDetailTabs
         warehouseId={warehouse.id}

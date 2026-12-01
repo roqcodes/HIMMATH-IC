@@ -11,8 +11,9 @@ export function computeWarehouseIcStockWac(
   warehouseId: string,
   openingStock = 0,
   openingAed = 0,
+  openingInr?: number,
 ): number {
-  return remainingIcStockWac(purchases, sales, warehouseId, openingStock, openingAed).rate;
+  return remainingIcStockWac(purchases, sales, warehouseId, openingStock, openingAed, openingInr).rate;
 }
 
 /** Reconcile physical metal grams from warehouse deals. INR units are synced from the INR ledger. */

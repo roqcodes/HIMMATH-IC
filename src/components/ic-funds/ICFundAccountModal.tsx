@@ -316,7 +316,7 @@ export default function ICFundAccountModal({
               </AsicFormField>
             ) : null}
 
-            <AsicFormField label="Notes" htmlFor="icf-account-notes" colSpan={12}>
+            <AsicFormField label="Narration" htmlFor="icf-account-notes" colSpan={12}>
               <textarea
                 id="icf-account-notes"
                 name="notes"

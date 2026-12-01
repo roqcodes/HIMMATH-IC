@@ -585,7 +585,7 @@ export default function CounterpartyDetailTabs({
             <th className={icfTh}>Debit</th>
             <th className={icfTh}>Credit</th>
             <th className={icfThAlign('right')}>Amount</th>
-            <th className={icfTh}>Notes</th>
+            <th className={icfTh}>Narration</th>
           </tr>
         </thead>
         <tbody>

@@ -9,20 +9,18 @@ import { ensureHqIcFundsBranch } from '@/lib/icFunds/ensureHqBranch';
 import { HQ_IC_FUNDS_BRANCH_ID } from '@/lib/icFunds/hqBranch';
 import { computeIcCashAedTotal, INR_PER_UNIT } from '@/lib/icTransfer/rateCalculations';
 import {
-  addPurchaseToPool,
-  compareInventoryEvents,
-  consumeSaleFromPool,
-  computeSaleMargin,
   purchaseAedTotal,
+  remainingStockPoolAfterEvents,
   resolveSaleMarginFromPool,
+  resolveWarehouseOpeningBalance,
   warehouseOpeningBalanceEvent,
-  type RemainingStockPool,
   type WarehouseInventoryEvent,
 } from '@/lib/icFunds/warehouseProfit';
 import { IC_SALE_VOID_ORDER_STATUSES } from '@/lib/icFunds/icTransferReportFilters';
 import { logger } from '@/lib/logger';
 import { loadBranchTimeZoneInTx } from '@/lib/branchTimeZoneDb';
 import { ledgerVoucherDateFromInstant } from '@/lib/toIsoDateString';
+import { formatDealVoucherNotes } from '@/lib/icFunds/voucherNarration';
 
 export type DbClient = {
   query: (text: string, params?: unknown[]) => Promise<QueryResult>;
@@ -478,12 +476,19 @@ async function loadWarehouseInventoryEvents(
 
   const events: WarehouseInventoryEvent[] = [];
   const openingRes = await client.query(
-    `SELECT opening_stock, opening_aed FROM ic_warehouses WHERE id = $1 LIMIT 1`,
+    `SELECT opening_stock, opening_aed, opening_inr FROM ic_warehouses WHERE id = $1 LIMIT 1`,
     [warehouseId],
   );
-  const openingEvent = warehouseOpeningBalanceEvent(openingRes.rows[0]
-    ? { units: Number(openingRes.rows[0].opening_stock) || 0, aed: Number(openingRes.rows[0].opening_aed) || 0 }
-    : undefined);
+  const row = openingRes.rows[0];
+  const openingEvent = warehouseOpeningBalanceEvent(
+    row
+      ? resolveWarehouseOpeningBalance({
+          openingStock: Number(row.opening_stock) || 0,
+          openingAed: Number(row.opening_aed) || 0,
+          openingInr: Number(row.opening_inr) || 0,
+        }) ?? undefined
+      : undefined,
+  );
   if (openingEvent) events.push(openingEvent);
 
   for (const row of purchasesRes.rows) {
@@ -623,32 +628,8 @@ async function loadGlobalInventoryEvents(
   return events;
 }
 
-function remainingStockPoolBeforeSale(
-  events: WarehouseInventoryEvent[],
-): RemainingStockPool {
-  const pool: RemainingStockPool = { units: 0, cost: 0, lastWac: 0 };
-  const sorted = [...events].sort(compareInventoryEvents);
-
-  for (const event of sorted) {
-    if (event.kind === 'purchase') {
-      addPurchaseToPool(pool, event.units, event.cost);
-      continue;
-    }
-    const margin = computeSaleMargin(
-      {
-        units: event.units,
-        collectedUnits: event.collectedUnits,
-        orderStatus: 'completed',
-        unitRate: event.unitRate,
-        aedAmount: event.aedAmount,
-        serviceCharge: event.serviceCharge,
-      },
-      pool,
-    );
-    consumeSaleFromPool(pool, margin.deliveredUnits);
-  }
-
-  return pool;
+function remainingStockPoolBeforeSale(events: WarehouseInventoryEvent[]) {
+  return remainingStockPoolAfterEvents(events);
 }
 
 async function postSaleMarginVouchers(
@@ -874,7 +855,11 @@ async function postCashIcSalePartyVoucher(
     debitAccountId: customerAccountId,
     creditAccountId: incomeAccountId,
     amount,
-    notes: `${voucherStatus === 'active' ? 'Sold IC' : 'IC sale pending'} ${saleId.slice(0, 8)}`,
+    notes: formatDealVoucherNotes(
+      saleId,
+      sale.notes != null ? String(sale.notes) : null,
+      voucherStatus === 'active' ? 'Sale' : 'Sale pending',
+    ),
     referenceType: 'ic_sale',
     voucherStatus,
     referenceId: saleId,
@@ -1127,26 +1112,39 @@ export async function syncICSupplierFundAccount(counterpartyId: string): Promise
   return syncICCounterpartyFundAccount(counterpartyId);
 }
 
-export async function syncICWarehouseFundAccount(warehouseId: string): Promise<void> {
+export async function syncICWarehouseFundAccount(warehouseId: string): Promise<string | null> {
   try {
     const res = await query(
       `SELECT id, name, phone, branch_id, opening_aed, opening_inr FROM ic_warehouses WHERE id = $1 LIMIT 1`,
       [warehouseId],
     );
-    if (res.rows.length === 0) return;
+    if (res.rows.length === 0) return null;
     const row = res.rows[0];
+    const displayName = String(row.name ?? '').trim() || `Warehouse ${warehouseId.slice(0, 8)}`;
     const aedAccountId = await ensureLinkedAccount(db, {
       branchId: HQ_IC_FUNDS_BRANCH_ID,
       sourceType: 'ic_warehouse',
       sourceId: warehouseId,
-      name: String(row.name),
+      name: displayName,
       phone: row.phone ? String(row.phone) : null,
     });
     if (aedAccountId) {
       await applyAedAccountOpening(db, aedAccountId, Number(row.opening_aed) || 0);
     }
-    const { ensureInrWarehouseAccount } = await import('@/lib/ledgers/inr/inrFundSync');
-    await ensureInrWarehouseAccount(db, warehouseId, HQ_IC_FUNDS_BRANCH_ID);
+    const { ensureInrWarehouseAccount, syncWarehouseCurrentStockFromInrAccounts } =
+      await import('@/lib/ledgers/inr/inrFundSync');
+    const inrAccountId = await withTransaction(async (client) => {
+      const accountId = await ensureInrWarehouseAccount(client, warehouseId, HQ_IC_FUNDS_BRANCH_ID);
+      if (accountId) {
+        await syncWarehouseCurrentStockFromInrAccounts(client, [accountId]);
+      }
+      return accountId;
+    });
+    if (!inrAccountId) {
+      logger.error({ warehouseId }, 'INR ledger account missing after warehouse fund sync');
+      return null;
+    }
+    return inrAccountId;
   } catch (err) {
     logger.error({ err, warehouseId }, 'Failed to sync IC warehouse fund account');
     throw err;
@@ -1192,7 +1190,9 @@ export async function syncICPurchaseToICFunds(
       if (warehouseId) {
         await postWarehouseInrMovement(
           client, warehouseId, units, 'in', ledgerVoucherDateFromInstant(purchase.created_at, branchTz),
-          'ic_purchase_inr', purchaseId, `Warehouse IC purchase ${purchaseId.slice(0, 8)}`,
+          'ic_purchase_inr',
+          purchaseId,
+          formatDealVoucherNotes(purchaseId, purchase.notes != null ? String(purchase.notes) : null, 'WH in'),
         );
       }
       const amount = roundLedgerAmount(
@@ -1245,7 +1245,11 @@ export async function syncICPurchaseToICFunds(
         debitAccountId: inventoryAccountId,
         creditAccountId: supplierAccountId,
         amount,
-        notes: `IC purchase ${purchaseId.slice(0, 8)}`,
+        notes: formatDealVoucherNotes(
+          purchaseId,
+          purchase.notes != null ? String(purchase.notes) : null,
+          'Purchase',
+        ),
         referenceType: 'ic_purchase',
         referenceId: purchaseId,
       });
@@ -1350,7 +1354,9 @@ export async function syncICSaleToICFunds(
         await postWarehouseInrMovement(
           client, warehouseId, sale.units, 'out',
           ledgerVoucherDateFromInstant(sale.created_at, branchTz),
-          'ic_sale_inr', saleId, `Warehouse IC sale ${saleId.slice(0, 8)}`,
+          'ic_sale_inr',
+          saleId,
+          formatDealVoucherNotes(saleId, sale.notes != null ? String(sale.notes) : null, 'WH out'),
         );
       } else {
         const { voidInrVoucherByReference } = await import('@/lib/ledgers/inr/inrFundSync');
@@ -1556,10 +1562,11 @@ export async function syncICBranchDepositToICFunds(depositId: string): Promise<v
         debitAccountId: tillAccountId,
         creditAccountId: customerAccountId,
         amount,
-        notes:
-      String(row.settlement_mode) === 'metal'
-        ? `Metal deposit at ${deskName} · ${Number(row.metal_weight_g) || 0}g · ${depositId.slice(0, 8)}`
-        : `AED deposit at ${deskName} · ${depositId.slice(0, 8)}`,
+        notes: formatDealVoucherNotes(
+          depositId,
+          row.notes != null ? String(row.notes) : null,
+          String(row.settlement_mode) === 'metal' ? 'Metal deposit' : 'Deposit',
+        ),
         referenceType: 'ic_branch_deposit',
         referenceId: depositId,
       });

@@ -7,6 +7,7 @@ import { getSessionUser } from '@/lib/auth';
 import { assertStaffWriteAccess } from '@/app/actions/permissionActions';
 import { syncICCounterpartyFundAccount } from '@/lib/icFunds/icTransferFundSync';
 import { entityCodeSchema, entityCodeConflictMessage } from '@/lib/validations/entityCode';
+import { assertCounterpartyNameAvailable } from '@/lib/validations/entityUniqueName.server';
 import { COUNTERPARTY_SELECT } from '@/lib/counterparties/mapper';
 import { mapICCounterpartyRow } from '@/lib/counterparties/mapper';
 import {
@@ -104,6 +105,9 @@ export async function saveCounterpartyAction(
     const opening = hasOpenings
       ? parseAedInrOpenings({ openingAed: data.openingAed, openingInr: data.openingInr })
       : null;
+
+    const nameErr = await assertCounterpartyNameAvailable(kind, data.name, data.id ?? null);
+    if (nameErr) return { success: false, error: nameErr };
 
     if (data.id) {
       const existingRes = await query(

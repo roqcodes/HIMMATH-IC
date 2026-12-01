@@ -116,6 +116,12 @@ import {
   updateSaleSchema,
 } from '@/lib/validations/icTransfer';
 import { entityCodeConflictMessage } from '@/lib/validations/entityCode';
+import {
+  assertCounterpartyNameAvailable,
+  assertIcBranchNameAvailable,
+  assertIcRegionNameAvailable,
+  assertWarehouseNameAvailable,
+} from '@/lib/validations/entityUniqueName.server';
 import { z } from 'zod';
 
 /** IC Funds ledger sync can be heavy; run after the HTTP response so saves feel instant. */
@@ -252,6 +258,7 @@ const SALE_COLUMNS: Record<string, string> = {
   labWeightG: 'lab_weight_g',
   labChargeInrPerG: 'lab_charge_inr_per_g',
   labTotalInr: 'lab_total_inr',
+  notes: 'notes',
 };
 
 type MetalSaleStockRow = {
@@ -377,10 +384,14 @@ async function assertAdminRole(branchSlug?: string): Promise<{ error: string } |
 export async function dbAddICRegionAction(name: string, country: string): Promise<DbActionResult<ICRegion>> {
   try {
     const parsed = addRegionSchema.parse({ name, country });
+    const regionNameErr = await assertIcRegionNameAvailable(parsed.name);
+    if (regionNameErr) return { success: false, error: regionNameErr };
     const id = crypto.randomUUID();
     const res = await query(`INSERT INTO ic_regions (id, name, country) VALUES ($1, $2, $3) RETURNING *`, [id, parsed.name, parsed.country]);
     return { success: true, data: mapICRegionRow(res.rows[0]) };
   } catch (error: unknown) {
+    const conflict = entityCodeConflictMessage(error);
+    if (conflict) return { success: false, error: conflict };
     logger.error({ error, name, country }, 'Error in dbAddICRegionAction');
     return { success: false, error: error instanceof Error ? error.message : 'Database error' };
   }
@@ -389,10 +400,14 @@ export async function dbAddICRegionAction(name: string, country: string): Promis
 export async function dbUpdateICRegionAction(id: string, name: string, country: string): Promise<DbActionResult<ICRegion>> {
   try {
     const parsed = updateRegionSchema.parse({ id, name, country });
+    const regionNameErr = await assertIcRegionNameAvailable(parsed.name, parsed.id);
+    if (regionNameErr) return { success: false, error: regionNameErr };
     const res = await query(`UPDATE ic_regions SET name=$1, country=$2 WHERE id=$3 RETURNING *`, [parsed.name, parsed.country, parsed.id]);
     if (res.rowCount === 0) return { success: false, error: 'Region not found' };
     return { success: true, data: mapICRegionRow(res.rows[0]) };
   } catch (error: unknown) {
+    const conflict = entityCodeConflictMessage(error);
+    if (conflict) return { success: false, error: conflict };
     logger.error({ error, id, name, country }, 'Error in dbUpdateICRegionAction');
     return { success: false, error: error instanceof Error ? error.message : 'Database error' };
   }
@@ -460,6 +475,8 @@ export async function dbAddICSupplierAction(
 
     const id = crypto.randomUUID();
     const partyKind = normalizeCounterpartyKind(parsed.kind);
+    const nameErr = await assertCounterpartyNameAvailable(partyKind, parsed.name);
+    if (nameErr) return { success: false, error: nameErr };
     const resolvedHomeManagerId =
       partyKind === 'customer' && parsed.homeManagerId?.trim() ? parsed.homeManagerId.trim() : null;
     const rolesNormalized = rolesForCounterpartyKind(partyKind, parsed.roles);
@@ -541,6 +558,8 @@ export async function dbUpdateICSupplierAction(
     if (ownershipCheck) return { success: false, error: ownershipCheck.error };
 
     const partyKind = normalizeCounterpartyKind(parsed.kind);
+    const nameErr = await assertCounterpartyNameAvailable(partyKind, parsed.name, parsed.id);
+    if (nameErr) return { success: false, error: nameErr };
     const resolvedHomeManagerId =
       partyKind === 'customer' && parsed.homeManagerId?.trim() ? parsed.homeManagerId.trim() : null;
     const rolesNormalized = rolesForCounterpartyKind(partyKind, parsed.roles);
@@ -680,6 +699,9 @@ export async function dbAddICWarehouseAction(
     const mgrErr = await validateWarehouseManagerIds(resolvedDesk, managerIds);
     if (mgrErr) return { success: false, error: mgrErr };
 
+    const whNameErr = await assertWarehouseNameAvailable(parsed.name);
+    if (whNameErr) return { success: false, error: whNameErr };
+
     const opening = parseWarehouseOpenings(openings);
     const id = crypto.randomUUID();
     await withTransaction(async client => {
@@ -763,6 +785,9 @@ export async function dbUpdateICWarehouseAction(
       const mgrErr = await validateWarehouseManagerIds(deskKind, managerIds ?? []);
       if (mgrErr) return { success: false, error: mgrErr };
     }
+
+    const whNameErr = await assertWarehouseNameAvailable(parsed.name, parsed.id);
+    if (whNameErr) return { success: false, error: whNameErr };
 
     const opening = openings ? parseWarehouseOpenings(openings) : null;
     if (opening) {
@@ -1552,8 +1577,8 @@ export async function dbAddICSaleAction(
           collected_units, status_updated_at, status_updated_by,
           settlement_mode, metal_weight_g, metal_rate_inr_per_g, metal_rate_aed_per_g, inr_total,
           metal_purchase_id, metal_payment_method, aed_agent_id, split_inr_paid, split_aed_paid,
-          lab_weight_g, lab_charge_inr_per_g, lab_total_inr, created_at, idempotency_key
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37) RETURNING *`,
+          lab_weight_g, lab_charge_inr_per_g, lab_total_inr, notes, created_at, idempotency_key
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38) RETURNING *`,
         [
           salePayload.customerName,
           salePayload.orderCustomerName || null,
@@ -1590,6 +1615,7 @@ export async function dbAddICSaleAction(
           saleLabDb.labWeightG,
           saleLabDb.labChargeInrPerG,
           saleLabDb.labTotalInr,
+          salePayload.notes?.trim() || parsed.notes?.trim() || null,
           saleCreatedAt,
           importKey,
         ],

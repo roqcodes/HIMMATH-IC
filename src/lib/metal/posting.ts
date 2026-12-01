@@ -25,6 +25,7 @@ import {
   type MetalJournalRole,
 } from '@/lib/metal/journalPlan';
 import { ledgerVoucherDateFromInstant } from '@/lib/toIsoDateString';
+import { formatDealVoucherNotes, metalPartyVoucherNotes } from '@/lib/icFunds/voucherNarration';
 
 type DbClient = {
   query: (text: string, params?: unknown[]) => Promise<QueryResult>;
@@ -224,13 +225,14 @@ export async function syncMetalPurchaseLedgers(
     return a.book === 'INR' ? -1 : 1;
   });
 
+  const purchaseNarration = purchase.notes ? String(purchase.notes) : null;
   for (const line of sortedPurchaseLines) {
     const debitAccountId = roleId(line.debit);
     const creditAccountId = roleId(line.credit);
     if (!debitAccountId || !creditAccountId) {
       throw new Error(`Metal journal missing account for ${line.label} (${line.debit} → ${line.credit})`);
     }
-    const notes = `${line.label} ${purchaseId.slice(0, 8)}`;
+    const notes = metalPartyVoucherNotes(purchaseId, line.referenceType, purchaseNarration);
     if (line.book === 'AED') {
       await postVoucherInTx(client, {
         branchId,
@@ -550,13 +552,17 @@ export async function syncMetalSaleLedgers(
     return a.book === 'INR' ? -1 : 1;
   });
 
+  const saleNarration = sale.notes ? String(sale.notes) : null;
   for (const line of sortedLines) {
     const debitAccountId = roleId(line.debit);
     const creditAccountId = roleId(line.credit);
     if (!debitAccountId || !creditAccountId) {
       throw new Error(`Metal journal missing account for ${line.label} (${line.debit} → ${line.credit})`);
     }
-    const notes = `${line.label} ${saleId.slice(0, 8)}`;
+    const notes =
+      line.referenceType === 'metal_sale_profit' || line.referenceType === 'metal_sale_cogs'
+        ? formatDealVoucherNotes(saleId, null, line.label.replace(/\s+/g, ' ').trim())
+        : metalPartyVoucherNotes(saleId, line.referenceType, saleNarration);
     if (line.book === 'AED') {
       await postVoucherInTx(client, {
         branchId,

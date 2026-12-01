@@ -7,6 +7,7 @@ import { formatMetalPlKpi } from '@/lib/icTransfer/inventoryKpiMetrics';
 import type { ICFundAccountDetailStats } from '@/lib/icFunds/accountDetailAnalytics';
 import type { ICFundsReportId } from '@/lib/icFunds/nav';
 import type { ICWarehousePLReport } from '@/lib/icFunds/warehouseProfit';
+import { INR_PER_UNIT } from '@/lib/icTransfer/rateCalculations';
 import type { ICSettlementTradeReport } from '@/lib/icFunds/settlementTradeReport';
 import type { ICFundAccount, ICFundTrialBalanceLine } from '@/types';
 import { splitTradeReceivablesPayables } from '@/lib/icFunds/voucherPartyAccounts';
@@ -557,33 +558,36 @@ export function computeBooksKpis(input: {
   }
 
   if (reportView === 'warehouse-pl' && warehousePl) {
-    const t = warehousePl.totals;
+    const w = warehousePl.warehouses[0];
+    if (!w) return [];
+
+    const cashLines = warehousePl.lines.filter(line => line.settlementMode !== 'metal');
+    const icPurchaseCount = cashLines.filter(line => line.lineKind !== 'sale').length;
+    const icSaleCount = cashLines.filter(line => line.lineKind === 'sale').length;
+
+    const inrUnits = (units: number) => units * INR_PER_UNIT;
     return [
       {
-        label: 'IC revenue',
-        value: ledgerAedNode(t.revenue),
-        hint: `${t.saleUnits.toLocaleString(undefined, { maximumFractionDigits: 2 })} cash IC units sold`,
-        tone: 'emerald',
-      },
-      {
-        label: 'IC gross profit',
-        value: ledgerAedNode(t.grossProfit),
-        hint: `COGS ${fmtLedgerAed(t.cogs)} · WAC`,
-        tone: t.grossProfit >= 0 ? 'emerald' : 'red',
-      },
-      {
-        label: 'Metal P&L (INR)',
-        ...formatMetalPlKpi({
-          metalProfitAed: t.metalProfitAed,
-          metalProfitInr: t.metalProfitInr,
-          rangeLabel: '',
-        }),
-      },
-      {
-        label: 'Warehouses',
-        value: warehousePl.warehouses.length.toLocaleString(),
-        hint: 'With activity in period',
+        label: 'INR Opening',
+        value: ledgerInrNode(inrUnits(w.openingUnits)),
         tone: 'slate',
+      },
+      {
+        label: 'INR In (Dr)',
+        value: ledgerInrNode(inrUnits(w.unitsIn)),
+        hint: icPurchaseCount > 0 ? `${icPurchaseCount} IC` : undefined,
+        tone: icPurchaseCount > 0 ? 'red' : 'slate',
+      },
+      {
+        label: 'INR Out (Cr)',
+        value: ledgerInrNode(inrUnits(w.unitsOut)),
+        hint: icSaleCount > 0 ? `${icSaleCount} IC` : undefined,
+        tone: icSaleCount > 0 ? 'emerald' : 'slate',
+      },
+      {
+        label: 'INR Closing',
+        value: ledgerInrNode(inrUnits(w.closingUnits)),
+        tone: w.closingUnits >= 0 ? 'emerald' : 'red',
       },
     ];
   }

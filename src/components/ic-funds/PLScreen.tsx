@@ -294,7 +294,7 @@ export default function PLScreen({
                     <th className={icfTh}>Credit</th>
                     <th className={icfThAlign('right')}>{icfLedgerColumnLabel.amount}</th>
                     <th className={icfTh}>User</th>
-                    <th className={icfTh}>Notes</th>
+                    <th className={icfTh}>Narration</th>
                   </tr>
                 </thead>
                 <tbody>

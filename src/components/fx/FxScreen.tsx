@@ -240,7 +240,7 @@ export default function FxScreen() {
                   ))}
                 </select>
               </AsicFormField>
-              <AsicFormField label="Notes" htmlFor="fx-notes" colSpan={12}>
+              <AsicFormField label="Narration" htmlFor="fx-notes" colSpan={12}>
                 <textarea
                   id="fx-notes"
                   className={asicTextarea}
@@ -270,7 +270,7 @@ export default function FxScreen() {
                     <th className={icfTh}>Direction</th>
                     <th className={icfTh}>AED</th>
                     <th className={icfTh}>INR</th>
-                    <th className={icfTh}>Notes</th>
+                    <th className={icfTh}>Narration</th>
                   </tr>
                 </thead>
                 <tbody>

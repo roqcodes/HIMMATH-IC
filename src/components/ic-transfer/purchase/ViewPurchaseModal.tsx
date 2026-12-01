@@ -240,7 +240,7 @@ export default function ViewPurchaseModal({ open, onClose, purchase }: Props) {
             </div>
 
             {purchase.notes ? (
-              <ModalDetailRow label="Notes" value={purchase.notes} />
+              <ModalDetailRow label="Narration" value={purchase.notes} />
             ) : null}
           </div>
         </div>

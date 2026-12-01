@@ -22,6 +22,10 @@ import AsicPageHeader from '@/components/asic/AsicPageHeader';
 import WarehouseInventoryKpiGrid from '@/components/warehouse/WarehouseInventoryKpiGrid';
 import { subtlePurchaseBtnClass, subtleSaleBtnClass } from './warehouseActionButtonStyles';
 import { computeCombinedTradeBookKpis } from '@/lib/icTransfer/dealBookKpis';
+import {
+  applyMetalProfitToInrLedger,
+  computeWarehouseTradingCapital,
+} from '@/lib/icTransfer/warehouseTradingCapital';
 import { HQ_IC_FUNDS_BRANCH_ID } from '@/lib/icFunds/hqBranch';
 import { useWarehouseInrLedgerKpis } from '@/lib/icTransfer/useWarehouseInrLedgerKpis';
 import { useICTransferRegionFilter } from '@/components/ic-transfer/shared/ICTransferFilterProvider';
@@ -106,10 +110,16 @@ export default function ICTransferWarehouse({
   );
 
   const dealBookKpis = useMemo(
-    () => computeCombinedTradeBookKpis(scopedPurchases, scopedSales, range, {
-      aed: scopedWarehouses.reduce((sum, warehouse) => sum + (Number(warehouse.openingAed) || 0), 0),
-      inr: scopedWarehouses.reduce((sum, warehouse) => sum + (Number(warehouse.openingInr) || 0), 0),
-    }),
+    () => computeCombinedTradeBookKpis(
+      scopedPurchases,
+      scopedSales,
+      range,
+      {
+        aed: scopedWarehouses.reduce((sum, warehouse) => sum + (Number(warehouse.openingAed) || 0), 0),
+        inr: scopedWarehouses.reduce((sum, warehouse) => sum + (Number(warehouse.openingInr) || 0), 0),
+      },
+      scopedWarehouses,
+    ),
     [scopedPurchases, scopedSales, scopedWarehouses, range],
   );
   const ledgerWarehouses = useMemo(
@@ -118,7 +128,12 @@ export default function ICTransferWarehouse({
       : scopedWarehouses,
     [scopedWarehouses, selectedRegionIds],
   );
-  const { data: warehouseInrLedgers, status: inrLedgerStatus } = useWarehouseInrLedgerKpis({
+  const {
+    data: warehouseInrLedgers,
+    status: inrLedgerStatus,
+    linkPending: inrLedgerLinkPending,
+    reconcileAllowed: inrLedgerReconcileAllowed,
+  } = useWarehouseInrLedgerKpis({
     branchId: isBranchPortal ? branchId! : HQ_IC_FUNDS_BRANCH_ID,
     warehouseIds: ledgerWarehouses.map((warehouse) => warehouse.id),
     startDate: range.startDate,
@@ -136,8 +151,17 @@ export default function ICTransferWarehouse({
       }),
       { opening: 0, periodDebit: 0, periodCredit: 0, closing: 0, accountFound: true },
     );
-    return { ...dealBookKpis, inr };
-  }, [dealBookKpis, warehouseInrLedgers]);
+    const capital = computeWarehouseTradingCapital({
+      purchases: scopedPurchases,
+      sales: scopedSales,
+      range,
+      warehouses: scopedWarehouses,
+    });
+    return {
+      ...dealBookKpis,
+      inr: applyMetalProfitToInrLedger(inr, capital.metalInrBefore, capital.metalInrThrough),
+    };
+  }, [dealBookKpis, warehouseInrLedgers, scopedPurchases, scopedSales, range, scopedWarehouses]);
 
   const openAddWarehouseRef = useRef<(() => void) | null>(null);
 
@@ -189,6 +213,9 @@ export default function ICTransferWarehouse({
         books={tradeBookKpis}
         rangeLabel={rangeLabel}
         inrLedgerStatus={inrLedgerStatus}
+        inrLedgerLinked={'accountFound' in tradeBookKpis.inr ? tradeBookKpis.inr.accountFound !== false : true}
+        inrLedgerLinkPending={inrLedgerLinkPending}
+        inrLedgerReconcileAllowed={inrLedgerReconcileAllowed}
       />
 
       <ManageWarehousesSection

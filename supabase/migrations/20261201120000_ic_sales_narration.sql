@@ -1,0 +1,2 @@
+ALTER TABLE public.ic_sales
+  ADD COLUMN IF NOT EXISTS notes TEXT;

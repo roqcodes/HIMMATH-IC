@@ -228,6 +228,7 @@ export default function AddSaleModal({
   const formInitSeqRef = useRef(0);
   const baselineFormRef = useRef('');
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [notes, setNotes] = useState('');
   /** Each modal open increments so the form resets even when initialData?.id is unchanged. */
   const [saleModalOpenSession, setSaleModalOpenSession] = useState(0);
 
@@ -518,6 +519,7 @@ export default function AddSaleModal({
       priority,
       address,
       imageUrl,
+      notes,
       deleteToken,
       metal,
       lab,
@@ -538,6 +540,7 @@ export default function AddSaleModal({
     priority,
     address,
     imageUrl,
+    notes,
     deleteToken,
     metal,
     lab,
@@ -646,6 +649,7 @@ export default function AddSaleModal({
     setPriority(initialData?.priority || 'Normal');
     setAddress(initialData?.address || '');
     setImageUrl(initialData?.imageUrl || '');
+    setNotes(initialData?.notes || '');
     setDeleteToken('');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-only reset; matches AddPurchaseModal
   }, [open, saleModalOpenSession, initialData?.id, lockedWarehouseId]);
@@ -862,6 +866,7 @@ export default function AddSaleModal({
           priority,
           address: address || undefined,
           imageUrl: imageUrl || undefined,
+          notes: notes.trim() || undefined,
         }
       : {
       customerName: recordedCustomerName,
@@ -878,6 +883,7 @@ export default function AddSaleModal({
       priority,
       address: address || undefined,
       imageUrl: imageUrl || undefined,
+      notes: notes.trim() || undefined,
     };
 
     const ok = initialData
@@ -929,6 +935,10 @@ export default function AddSaleModal({
           submitFormId="ic-sale-form"
           submitLabel={isSubmitting ? 'Saving...' : initialData ? 'Save Changes' : 'Register Sale'}
           submitDisabled={formDisabled || !canSubmit}
+          notes={notes}
+          onNotesChange={setNotes}
+          notesDisabled={formDisabled}
+          notesId="sale-narration"
         />
       }
     >

@@ -249,8 +249,7 @@ export default function PartyPaymentReceiptModal({
           notes={notes}
           onNotesChange={setNotes}
           notesDisabled={saving}
-          notesId="party-pr-notes"
-          notesPlaceholder="Internal remark…"
+          notesId="party-pr-narration"
         />
       }
     >

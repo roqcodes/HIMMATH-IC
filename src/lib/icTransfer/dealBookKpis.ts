@@ -6,7 +6,8 @@ import { DEFAULT_BRANCH_TIMEZONE, toBusinessDate } from '@/lib/businessTime';
 import type { LedgerFlowSnapshot } from '@/lib/icFunds/ledgerKpiMetrics';
 import { netMetalInr } from '@/lib/icTransfer/labTest';
 import { allocateMetalLotCostInr } from '@/lib/icTransfer/metalLotCost';
-import type { ICPurchase, ICSale } from '@/types';
+import type { ICPurchase, ICSale, ICWarehouse } from '@/types';
+import { computeWarehouseTradingCapital } from '@/lib/icTransfer/warehouseTradingCapital';
 
 export type DealBookPair = {
   aed: LedgerFlowSnapshot;
@@ -239,25 +240,33 @@ export function computeSaleBookKpis(sales: ICSale[], range: DateFilterRange): De
 }
 
 /**
- * Purchases (Dr) and sales (Cr) on one AED + INR strip — for warehouse / dashboard.
- * Closing = opening + Dr − Cr (ledger balance). Matched round-trip with zero opening:
- * closing is negative when sale AED exceeds purchase AED — same magnitude as cash P&L, Cr side.
+ * Purchases (Dr) and sales (Cr) for period activity.
+ * AED opening/closing = warehouse opening + realized AED P&L (available trading capital).
  */
 export function computeCombinedTradeBookKpis(
   purchases: ICPurchase[],
   sales: ICSale[],
   range: DateFilterRange,
   openingBalances: { aed?: number; inr?: number } = {},
+  warehouses?: Pick<ICWarehouse, 'id' | 'openingStock' | 'openingAed' | 'openingInr'>[],
 ): DealBookPair {
   const pRows = mapPurchases(purchases);
   const sRows = mapSales(sales);
   const inrFlow = buildCombinedBookSnapshot(pRows, sRows, range, 'inr');
+  const aedFlow = buildCombinedBookSnapshot(pRows, sRows, range, 'aed');
+  const capital = computeWarehouseTradingCapital({
+    purchases,
+    sales,
+    range,
+    warehouses,
+    openingAed: openingBalances.aed,
+  });
   return {
-    aed: (() => {
-      const flow = buildCombinedBookSnapshot(pRows, sRows, range, 'aed');
-      const opening = (Number(openingBalances.aed) || 0) + flow.opening;
-      return { ...flow, opening: round2(opening), closing: round2(opening + flow.periodDebit - flow.periodCredit) };
-    })(),
+    aed: {
+      ...aedFlow,
+      opening: capital.aedOpening,
+      closing: capital.aedClosing,
+    },
     inr: {
       ...inrFlow,
       opening: range.startDate

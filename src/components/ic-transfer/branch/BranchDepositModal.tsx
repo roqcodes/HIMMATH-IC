@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import { SmoothModeSwap } from '@/components/ui/SmoothHeight';
 import { asicInput } from '@/components/asic/ui';
-import { btnPrimary, btnSecondary } from '@/lib/ui';
+import ICTransferModalFormFooter from '@/components/ic-transfer/shared/ICTransferModalFormFooter';
 import { useApp } from '@/context/AppContext';
 import { createBranchDepositAction } from '@/app/actions/branchDepositActions';
 import ManagerCustomerFields from '@/components/ic-transfer/shared/ManagerCustomerFields';
@@ -44,8 +44,6 @@ const denseInput = `${asicInput} ${icPurchaseDenseInput}`;
 const fieldLabel = `${icPurchaseDenseLabel} mb-1`;
 const leftTopGrid = 'grid grid-cols-1 gap-x-3 gap-y-1 sm:grid-cols-2';
 const metalAmountPairRow = 'grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2';
-const notesInput = `${asicInput} ${icPurchaseDenseInput} !min-h-9 max-h-9 resize-none py-1 text-sm leading-snug`;
-
 function DepositField({
   label,
   children,
@@ -214,20 +212,19 @@ export default function BranchDepositModal({
       maxHeight={icPurchaseModalShell}
       heightClass="lg:h-[min(90vh,880px)]"
       bodyClassName={`${icPurchaseFormModalBody} !px-5 !py-2 lg:overflow-hidden`}
+      footerClassName="flex shrink-0 border-t border-slate-200 bg-white p-2 sm:p-3 dark:border-[var(--theme-border)] dark:bg-[var(--theme-surface)]"
       footer={
-        <>
-          <button type="button" className={btnSecondary} onClick={onClose} disabled={saving}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            form="branch-deposit-form"
-            className={btnPrimary}
-            disabled={!canSubmit}
-          >
-            {saving ? 'Saving…' : 'Save deposit'}
-          </button>
-        </>
+        <ICTransferModalFormFooter
+          onCancel={onClose}
+          cancelDisabled={saving}
+          submitFormId="branch-deposit-form"
+          submitLabel={saving ? 'Saving…' : 'Save deposit'}
+          submitDisabled={!canSubmit || saving}
+          notes={notes}
+          onNotesChange={setNotes}
+          notesDisabled={saving}
+          notesId="branch-deposit-narration"
+        />
       }
     >
       <form
@@ -365,15 +362,6 @@ export default function BranchDepositModal({
                 </div>
               </div>
             </div>
-            <DepositField label="Notes">
-              <textarea
-                className={notesInput}
-                value={notes}
-                onChange={e => setNotes(e.target.value)}
-                disabled={saving}
-                rows={2}
-              />
-            </DepositField>
           </aside>
         </div>
       </form>

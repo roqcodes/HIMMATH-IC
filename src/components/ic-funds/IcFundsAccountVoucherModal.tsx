@@ -269,7 +269,6 @@ export default function IcFundsAccountVoucherModal({
           onNotesChange={setNotes}
           notesDisabled={saving}
           notesId="ic-funds-payment-receipt-notes"
-          notesPlaceholder="Internal remark…"
         />
       }
     >

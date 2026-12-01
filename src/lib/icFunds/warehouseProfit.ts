@@ -1,5 +1,7 @@
-import { computeIcCashAedTotal } from '@/lib/icTransfer/rateCalculations';
+import { computeIcCashAedTotal, INR_PER_UNIT } from '@/lib/icTransfer/rateCalculations';
 import { getDeliveredUnits } from '@/lib/icTransfer/saleUnits';
+
+const STOCK_EPS = 1e-9;
 
 export type WarehousePurchasePool = {
   totalUnits: number;
@@ -40,13 +42,33 @@ export type WarehouseOpeningBalance = {
   aed: number;
 };
 
+export type WarehouseOpeningInput = {
+  openingStock?: number | null;
+  openingAed?: number | null;
+  openingInr?: number | null;
+};
+
+/** Opening IC units + AED cost pool (INR notional may imply units when stock is unset). */
+export function resolveWarehouseOpeningBalance(
+  input: WarehouseOpeningInput | undefined | null,
+): WarehouseOpeningBalance | null {
+  if (!input) return null;
+  const stockUnits = Number(input.openingStock) || 0;
+  const inr = Number(input.openingInr) || 0;
+  const unitsFromInr = inr > 0 ? inr / INR_PER_UNIT : 0;
+  const units = stockUnits > STOCK_EPS ? stockUnits : unitsFromInr;
+  const aed = Number(input.openingAed) || 0;
+  if (units <= STOCK_EPS || aed <= 0) return null;
+  return { units, aed };
+}
+
 export function warehouseOpeningBalanceEvent(
   balance: WarehouseOpeningBalance | undefined,
 ): WarehouseInventoryPurchase | null {
   const units = Number(balance?.units) || 0;
   const cost = Number(balance?.aed) || 0;
-  if (units <= 0 || cost <= 0) return null;
-  return { kind: 'purchase', at: 0, sortKey: 'opening-balance', units, cost };
+  if (units <= STOCK_EPS || cost <= 0) return null;
+  return { kind: 'purchase', at: Number.MIN_SAFE_INTEGER, sortKey: 'opening-balance', units, cost };
 }
 
 export type SaleMarginInput = {
@@ -87,6 +109,7 @@ export type ICWarehousePLLine = {
   marginPct: number;
   settlementMode: 'cash' | 'metal';
   metalWeightG?: number;
+  metalRateAedPerG?: number;
   bookedCurrency?: 'AED' | 'INR';
   /** Sale id when lineKind is sale; purchase id when lineKind is metal_purchase. */
   referenceId?: string;
@@ -100,11 +123,20 @@ export type ICWarehousePLLine = {
   metalDisplayProfitInr?: number;
   /** AED FX margin on the portion funded through the AED agent. */
   metalDisplayProfitAed?: number;
+  /** AED agent inflow booked on metal sales (full AED or split paid leg). */
+  bookedSaleAed?: number;
+  /** AED agent cost booked on metal sales (AED lot or split). */
+  bookedPurchaseAed?: number;
+  notes?: string;
 };
 
 export type ICWarehousePLWarehouseSummary = {
   warehouseId: string;
   warehouseName: string;
+  /** Warehouse opening AED plus retained AED P&L at period start (trading capital). */
+  openingAed: number;
+  /** Retained metal INR P&L at period start (added to IC opening notional). */
+  openingInr: number;
   openingUnits: number;
   unitsIn: number;
   unitsOut: number;
@@ -158,8 +190,6 @@ export function weightedAveragePurchaseRate(pool: WarehousePurchasePool): number
   return pool.totalCost / pool.totalUnits;
 }
 
-const STOCK_EPS = 1e-9;
-
 function rememberWac(pool: RemainingStockPool): void {
   const u = Number(pool.units);
   if (Number.isFinite(u) && u > STOCK_EPS) {
@@ -183,41 +213,39 @@ export function addPurchaseToPool(pool: RemainingStockPool, units: number, cost:
   rememberWac(pool);
 }
 
-/** Deplete remaining stock at current WAC, or last WAC if the shelf is empty. */
+/** Deplete remaining stock at current WAC; average rate on hand is unchanged after a sale. */
 export function consumeSaleFromPool(pool: RemainingStockPool, units: number): void {
   const rate = remainingStockWac(pool);
-  pool.cost -= units * rate;
-  pool.units -= units;
+  const u = Number(units) || 0;
+  if (u <= 0) return;
+  pool.units -= u;
+  pool.cost -= u * rate;
+  if (pool.units <= STOCK_EPS) {
+    pool.units = 0;
+    if (pool.cost < 0) pool.cost = 0;
+    if (rate > 0) pool.lastWac = rate;
+    return;
+  }
   rememberWac(pool);
 }
 
-function inventoryUtcDayKey(at: number): string {
-  return new Date(at).toISOString().slice(0, 10);
-}
-
+/** Strict event-time order; tie on same ms: stock in before stock out. */
 export function compareInventoryEvents(
   a: WarehouseInventoryEvent,
   b: WarehouseInventoryEvent,
 ): number {
-  const dayA = inventoryUtcDayKey(a.at);
-  const dayB = inventoryUtcDayKey(b.at);
-  if (dayA !== dayB) return a.at - b.at;
-  // Same calendar day: stock in before stock out so same-day buy→sell pairs get WAC cost.
-  if (a.kind !== b.kind) return a.kind === 'purchase' ? -1 : 1;
   if (a.at !== b.at) return a.at - b.at;
+  if (a.kind !== b.kind) return a.kind === 'purchase' ? -1 : 1;
   return a.sortKey.localeCompare(b.sortKey);
 }
 
 export function computeSaleMargin(
   sale: SaleMarginInput,
-  pool: WarehousePurchasePool | RemainingStockPool,
+  pool: RemainingStockPool,
 ): SaleMarginResult {
   const deliveredUnits = getDeliveredUnits(sale.units, sale.collectedUnits, sale.orderStatus);
   const revenue = (Number(sale.aedAmount) || 0) + (Number(sale.serviceCharge) || 0);
-  const avgPurchaseRate =
-    'lastWac' in pool
-      ? remainingStockWac(pool)
-      : weightedAveragePurchaseRate(pool);
+  const avgPurchaseRate = remainingStockWac(pool);
   const cogs = round2(deliveredUnits * avgPurchaseRate);
   const grossProfit = round2(revenue - cogs);
   const saleRate =
@@ -266,6 +294,11 @@ export function simulateWarehouseInventory(events: WarehouseInventoryEvent[]): {
   }
 
   return { pool, saleMargins };
+}
+
+/** Remaining pool after replaying all events (chronological WAC). */
+export function remainingStockPoolAfterEvents(events: WarehouseInventoryEvent[]): RemainingStockPool {
+  return simulateWarehouseInventory(events).pool;
 }
 
 export function resolveSaleMarginFromPool(

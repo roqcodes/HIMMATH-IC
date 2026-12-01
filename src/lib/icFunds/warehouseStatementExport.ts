@@ -7,26 +7,23 @@ import {
   type TallyLedgerPdfData,
 } from '@/lib/icFunds/tallyLedgerPdf';
 import type { ICWarehousePLLine, ICWarehousePLWarehouseSummary } from '@/lib/icFunds/warehouseProfit';
+import { INR_PER_UNIT } from '@/lib/icTransfer/rateCalculations';
 import type ExcelJSTypes from 'exceljs';
 
 export type WarehouseStatementExportData = {
   branchName?: string;
   periodLabel: string;
-  book: 'ic' | 'metal';
+  warehouseName?: string;
   warehouses: ICWarehousePLWarehouseSummary[];
   lines: ICWarehousePLLine[];
   documentNo?: string;
 };
 
-type WarehouseStatementTotals = {
+type StockTotals = {
   opening: number;
   incoming: number;
   outgoing: number;
   closing: number;
-  revenue: number;
-  cost: number;
-  profit: number;
-  fxProfitAed: number;
 };
 
 const numberFormat = '#,##0.00;[Red](#,##0.00);-';
@@ -35,63 +32,24 @@ const navy = 'FF172B4D';
 const muted = 'FFF1F5F9';
 const border = 'FFD8E0EA';
 
-function isMetal(data: WarehouseStatementExportData): boolean {
-  return data.book === 'metal';
-}
-
-function currency(data: WarehouseStatementExportData): 'AED' | 'INR' {
-  return isMetal(data) ? 'INR' : 'AED';
-}
-
-function quantityName(data: WarehouseStatementExportData): string {
-  return isMetal(data) ? 'grams' : 'INR';
-}
-
 function icUnitsInr(units: number): number {
-  return units * 100_000;
+  return units * INR_PER_UNIT;
 }
 
-function fmtQty(n: number): string {
-  return n.toLocaleString('en-IN', { maximumFractionDigits: 4 });
+function formatOb(amount: number, book: 'AED' | 'INR'): string {
+  const n = Number.isFinite(amount) ? Math.abs(amount) : 0;
+  const num = n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return book === 'INR' ? `₹${num}` : `AED ${num}`;
 }
 
-function fmtMoney(n: number): string {
-  return Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function fmtQtyGrams(n: number): string {
+  return `${n.toLocaleString('en-IN', { maximumFractionDigits: 4 })} g`;
 }
 
-function lineQuantity(line: ICWarehousePLLine, data: WarehouseStatementExportData): number {
-  const quantity = isMetal(data) ? Number(line.metalWeightG ?? line.units) || 0 : Number(line.units) || 0;
-  return isMetal(data) ? quantity : icUnitsInr(quantity);
-}
-
-function lineRevenue(line: ICWarehousePLLine, data: WarehouseStatementExportData): number {
-  if (isMetal(data)) {
-    if (line.lineKind === 'metal_purchase') return 0;
-    if (line.metalDisplayRevenueInr != null) return line.metalDisplayRevenueInr;
-    return line.bookedCurrency === 'INR' ? line.revenue : 0;
-  }
-  return line.lineKind === 'ic_purchase' ? 0 : Number(line.revenue) || 0;
-}
-
-function lineCost(line: ICWarehousePLLine, data: WarehouseStatementExportData): number {
-  if (isMetal(data)) {
-    if (line.metalDisplayCostInr != null) return line.metalDisplayCostInr;
-    return line.bookedCurrency === 'INR' ? line.cogs : 0;
-  }
-  return Number(line.cogs) || 0;
-}
-
-function lineProfit(line: ICWarehousePLLine, data: WarehouseStatementExportData): number {
-  if (isMetal(data)) {
-    if (line.lineKind === 'metal_purchase') return 0;
-    if (line.metalDisplayProfitInr != null) return line.metalDisplayProfitInr;
-    return line.bookedCurrency === 'INR' ? line.grossProfit : 0;
-  }
-  return line.lineKind === 'ic_purchase' ? 0 : Number(line.grossProfit) || 0;
-}
-
-function lineFxProfitAed(line: ICWarehousePLLine, data: WarehouseStatementExportData): number {
-  return isMetal(data) ? Number(line.metalDisplayProfitAed) || 0 : 0;
+function activityLabel(line: ICWarehousePLLine): string {
+  if (line.lineKind === 'metal_purchase') return 'Bought metal';
+  if (line.lineKind === 'ic_purchase') return 'IC purchase';
+  return line.settlementMode === 'metal' ? 'Metal sale' : 'IC sale';
 }
 
 function lineReference(line: ICWarehousePLLine): string {
@@ -104,153 +62,213 @@ function sortLines(lines: ICWarehousePLLine[]): ICWarehousePLLine[] {
   return [...lines].sort((a, b) => a.saleDate.localeCompare(b.saleDate) || a.eventAtMs - b.eventAtMs);
 }
 
-function calculateTotals(data: WarehouseStatementExportData): WarehouseStatementTotals {
-  return data.warehouses.reduce(
-    (sum, row) => ({
-      opening: sum.opening + (isMetal(data) ? row.openingMetalG : icUnitsInr(row.openingUnits)),
-      incoming: sum.incoming + (isMetal(data) ? row.metalInG : icUnitsInr(row.unitsIn)),
-      outgoing: sum.outgoing + (isMetal(data) ? row.metalOutG : icUnitsInr(row.unitsOut)),
-      closing: sum.closing + (isMetal(data) ? row.closingMetalG : icUnitsInr(row.closingUnits)),
-      revenue: sum.revenue + (isMetal(data) ? 0 : row.revenue),
-      cost: sum.cost + (isMetal(data) ? 0 : row.cogs),
-      profit: sum.profit + (isMetal(data) ? row.metalProfitInr : row.grossProfit),
-      fxProfitAed: sum.fxProfitAed + (isMetal(data) ? row.metalProfitAed : 0),
-    }),
-    { opening: 0, incoming: 0, outgoing: 0, closing: 0, revenue: 0, cost: 0, profit: 0, fxProfitAed: 0 },
-  );
+function isMetalLine(line: ICWarehousePLLine): boolean {
+  return line.settlementMode === 'metal';
 }
 
-function getFinancialTotals(data: WarehouseStatementExportData): Pick<WarehouseStatementTotals, 'revenue' | 'cost' | 'profit' | 'fxProfitAed'> {
-  const rows = sortLines(data.lines.filter(line => (line.settlementMode === 'metal') === isMetal(data)));
-  return rows.reduce(
-    (sum, line) => ({
-      revenue: sum.revenue + lineRevenue(line, data),
-      cost: sum.cost + lineCost(line, data),
-      profit: sum.profit + lineProfit(line, data),
-      fxProfitAed: sum.fxProfitAed + lineFxProfitAed(line, data),
-    }),
-    { revenue: 0, cost: 0, profit: 0, fxProfitAed: 0 },
-  );
+function icLines(data: WarehouseStatementExportData): ICWarehousePLLine[] {
+  return sortLines(data.lines.filter(line => !isMetalLine(line)));
 }
 
-function selectedLines(data: WarehouseStatementExportData): ICWarehousePLLine[] {
-  return sortLines(data.lines.filter(line => (line.settlementMode === 'metal') === isMetal(data)));
+function metalLines(data: WarehouseStatementExportData): ICWarehousePLLine[] {
+  return sortLines(data.lines.filter(line => isMetalLine(line)));
 }
 
-function buildKpiCards(data: WarehouseStatementExportData): TallyLedgerKpiCard[] {
-  const stock = calculateTotals(data);
-  const financial = getFinancialTotals(data);
-  const book = currency(data);
-  const qty = quantityName(data);
-  return [
-    {
-      title: 'STOCK MOVEMENT',
-      titleAr: `${isMetal(data) ? 'METAL' : 'IC'} · ${qty.toUpperCase()}`,
-      openingText: `Opening: ${fmtQty(stock.opening)} ${qty}`,
-      debit: stock.incoming,
-      credit: stock.outgoing,
-      closing: stock.closing,
-      closingPrefix: qty,
-      debitLabel: 'RECEIVED',
-      creditLabel: 'ISSUED',
-      closingLabel: 'ON HAND',
-      closingText: `${fmtQty(stock.closing)} ${qty}`,
-    },
-    {
-      title: 'PERIOD RESULT',
-      titleAr: `${book} · ${selectedLines(data).length} entries`,
-      openingText: 'Sales less inventory cost',
-      debit: financial.revenue,
-      credit: financial.cost,
-      closing: financial.profit,
-      closingPrefix: book,
-      debitLabel: `SALES ${book}`,
-      creditLabel: `COST ${book}`,
-      closingLabel: `PROFIT ${book}`,
-      closingText: `${book} ${fmtMoney(financial.profit)}${financial.profit < 0 ? ' CR' : ' DR'}`,
-    },
-    ...(isMetal(data) ? [{
-      title: 'AED FX RESULT',
-      titleAr: 'AED Â· FX',
-      openingText: 'AED proceeds less allocated AED lot cost',
-      debit: financial.fxProfitAed,
-      credit: 0,
-      closing: financial.fxProfitAed,
-      closingPrefix: 'AED',
-      debitLabel: 'NET FX PROFIT',
-      creditLabel: 'FX LOSS',
-      closingLabel: 'AED FX RESULT',
-      closingText: `AED ${financial.fxProfitAed < 0 ? '-' : ''}${fmtMoney(financial.fxProfitAed)}`,
-    }] : []),
-  ];
+function icStockTotals(data: WarehouseStatementExportData): StockTotals {
+  const w = data.warehouses[0];
+  if (!w) return { opening: 0, incoming: 0, outgoing: 0, closing: 0 };
+  return {
+    opening: icUnitsInr(w.openingUnits),
+    incoming: icUnitsInr(w.unitsIn),
+    outgoing: icUnitsInr(w.unitsOut),
+    closing: icUnitsInr(w.closingUnits),
+  };
 }
 
-function statementSheet(data: WarehouseStatementExportData): TallyLedgerPdfData {
-  const metal = isMetal(data);
-  const book = currency(data);
-  const qty = quantityName(data);
-  const totals = calculateTotals(data);
-  let running = totals.opening;
-  const ledger: TallyLedgerLine[] = selectedLines(data).map(line => {
+function metalStockTotals(data: WarehouseStatementExportData): StockTotals {
+  const w = data.warehouses[0];
+  if (!w) return { opening: 0, incoming: 0, outgoing: 0, closing: 0 };
+  return {
+    opening: w.openingMetalG,
+    incoming: w.metalInG,
+    outgoing: w.metalOutG,
+    closing: w.closingMetalG,
+  };
+}
+
+function warehouseDisplayName(data: WarehouseStatementExportData): string {
+  return data.warehouseName?.trim() || data.warehouses[0]?.warehouseName || 'Warehouse';
+}
+
+function branchLabel(data: WarehouseStatementExportData): string {
+  const b = data.branchName || 'HO';
+  return b === 'Himmath HQ' ? 'HO' : b;
+}
+
+function lineRevenue(line: ICWarehousePLLine, metal: boolean): number {
+  if (metal) {
+    if (line.lineKind === 'metal_purchase') return 0;
+    if (line.metalDisplayRevenueInr != null) return line.metalDisplayRevenueInr;
+    return line.bookedCurrency === 'INR' ? line.revenue : 0;
+  }
+  return line.lineKind === 'ic_purchase' ? 0 : Number(line.revenue) || 0;
+}
+
+function lineCost(line: ICWarehousePLLine, metal: boolean): number {
+  if (metal) {
+    if (line.metalDisplayCostInr != null) return line.metalDisplayCostInr;
+    return line.bookedCurrency === 'INR' ? line.cogs : 0;
+  }
+  return Number(line.cogs) || 0;
+}
+
+function lineProfit(line: ICWarehousePLLine, metal: boolean): number {
+  if (metal) {
+    if (line.lineKind === 'metal_purchase') return 0;
+    if (line.metalDisplayProfitInr != null) return line.metalDisplayProfitInr;
+    return line.bookedCurrency === 'INR' ? line.grossProfit : 0;
+  }
+  return line.lineKind === 'ic_purchase' ? 0 : Number(line.grossProfit) || 0;
+}
+
+function moneyNote(line: ICWarehousePLLine, metal: boolean): string {
+  const sales = lineRevenue(line, metal);
+  const cost = lineCost(line, metal);
+  const pl = lineProfit(line, metal);
+  if (metal) {
+    const fx = Number(line.metalDisplayProfitAed) || 0;
+    return `Sales INR ${formatOb(sales, 'INR')} · Cost ${formatOb(cost, 'INR')} · P&L ${formatOb(pl, 'INR')} · FX ${formatOb(fx, 'AED')}`;
+  }
+  return `Sales AED ${formatOb(sales, 'AED').replace('AED ', '')} · COGS AED ${formatOb(cost, 'AED').replace('AED ', '')} · IC P&L AED ${formatOb(pl, 'AED').replace('AED ', '')}`;
+}
+
+function buildMovementSheet(
+  data: WarehouseStatementExportData,
+  mode: 'ic' | 'metal',
+): TallyLedgerPdfData {
+  const metal = mode === 'metal';
+  const stock = metal ? metalStockTotals(data) : icStockTotals(data);
+  const name = warehouseDisplayName(data);
+  const branch = branchLabel(data);
+  const lines = metal ? metalLines(data) : icLines(data);
+  let running = stock.opening;
+
+  const ledger: TallyLedgerLine[] = lines.map(line => {
     const purchase = line.lineKind !== 'sale';
-    const quantity = lineQuantity(line, data);
+    const quantity = metal
+      ? Number(line.metalWeightG ?? line.units) || 0
+      : icUnitsInr(Number(line.units) || 0);
     const debit = purchase ? quantity : 0;
     const credit = purchase ? 0 : quantity;
     running += debit - credit;
-    const party = data.warehouses.length > 1 ? `${line.warehouseName} / ${line.customerName}` : line.customerName;
-    const revenue = lineRevenue(line, data);
-    const cost = lineCost(line, data);
-    const profit = lineProfit(line, data);
-    const txn = purchase ? 'Purchase' : 'Sale';
-    const moneySummary = metal
-      ? `Sales ${book} ${fmtMoney(revenue)} · cost ${fmtMoney(cost)} · P&L ${fmtMoney(profit)} · FX profit AED ${lineFxProfitAed(line, data) < 0 ? '-' : ''}${fmtMoney(lineFxProfitAed(line, data))}`
-      : `Sales ${book} ${fmtMoney(revenue)} · cost ${fmtMoney(cost)} · profit ${fmtMoney(profit)}`;
     return {
-      branch: data.branchName && data.branchName !== 'Himmath HQ' ? data.branchName : 'HO',
+      branch,
       voucher: lineReference(line),
       date: formatVocDate(line.saleDate),
-      narration: `${party} · ${txn} · ${fmtQty(quantity)} ${qty} · ${moneySummary}`,
+      narration: `${line.customerName} · ${activityLabel(line)} · ${moneyNote(line, metal)}`,
       debit,
       credit,
       balance: running,
     };
   });
-  const warehouseName = data.warehouses.length === 1 ? data.warehouses[0].warehouseName : 'All warehouses';
+
   return {
-    title: `Warehouse Statement — ${warehouseName}`,
-    tableTitle: metal ? '1. METAL STOCK MOVEMENT' : '1. IC STOCK MOVEMENT',
-    tableTitleAr: `${book} · ${qty.toUpperCase()}`,
-    tableMeta: `Period: ${data.periodLabel} · ${ledger.length} transactions`,
-    partyCode: data.warehouses.length === 1 ? data.warehouses[0].warehouseId.slice(0, 10) : 'ALL',
-    partyName: warehouseName,
+    title: `Warehouse Statement — ${name}`,
+    tableTitle: metal ? '2. METAL STOCK' : '1. IC STOCK (INR)',
+    tableTitleAr: metal ? 'مخزون المعدن' : 'مخزون IC بالروبية',
+    tableMeta: `Book: ${metal ? 'Metal' : 'IC'} · ${ledger.length} Entries`,
+    partyCode: data.warehouses[0]?.warehouseId.slice(0, 10) ?? 'WH',
+    partyName: name,
     partyAddress: `Period: ${data.periodLabel}`,
-    currencyLabel: qty,
-    openingBalance: totals.opening,
+    currencyLabel: metal ? 'G' : 'INR',
+    openingBalance: stock.opening,
     closingBalance: running,
     lines: ledger,
   };
 }
 
+function buildKpiCards(data: WarehouseStatementExportData): TallyLedgerKpiCard[] {
+  const ic = icStockTotals(data);
+  const metal = metalStockTotals(data);
+  const w = data.warehouses[0];
+  return [
+    {
+      title: 'INR STOCK (IC)',
+      titleAr: 'مخزون IC',
+      openingText: `OB: ${formatOb(ic.opening, 'INR')}`,
+      debit: ic.incoming,
+      credit: ic.outgoing,
+      closing: ic.closing,
+      closingPrefix: '₹',
+      debitLabel: 'IN (DR)',
+      creditLabel: 'OUT (CR)',
+      closingLabel: 'INR CLOSING',
+      closingText: formatOb(ic.closing, 'INR'),
+    },
+    {
+      title: 'METAL STOCK',
+      titleAr: 'مخزون المعدن',
+      openingText: `OB: ${fmtQtyGrams(metal.opening)}`,
+      debit: metal.incoming,
+      credit: metal.outgoing,
+      closing: metal.closing,
+      closingPrefix: 'g',
+      debitLabel: 'IN (G)',
+      creditLabel: 'OUT (G)',
+      closingLabel: 'CLOSING',
+      closingText: fmtQtyGrams(metal.closing),
+    },
+    {
+      title: 'IC P&L (AED)',
+      titleAr: 'ربح IC',
+      openingText: `Period: ${data.periodLabel}`,
+      debit: w?.revenue ?? 0,
+      credit: w?.cogs ?? 0,
+      closing: w?.grossProfit ?? 0,
+      closingPrefix: 'AED',
+      debitLabel: 'SALES (AED)',
+      creditLabel: 'COGS (AED)',
+      closingLabel: 'IC P&L',
+      closingText: formatOb(w?.grossProfit ?? 0, 'AED'),
+    },
+    {
+      title: 'METAL P&L (INR)',
+      titleAr: 'ربح المعدن',
+      openingText: `FX AED ${formatOb(w?.metalProfitAed ?? 0, 'AED')}`,
+      debit: w?.metalProfitInr ?? 0,
+      credit: 0,
+      closing: w?.metalProfitInr ?? 0,
+      closingPrefix: '₹',
+      debitLabel: 'P&L (INR)',
+      creditLabel: 'LOSS',
+      closingLabel: 'METAL P&L',
+      closingText: formatOb(w?.metalProfitInr ?? 0, 'INR'),
+    },
+  ];
+}
+
 export function buildWarehouseStatementSheets(data: WarehouseStatementExportData): TallyLedgerPdfData[] {
-  return [statementSheet(data)];
+  return [buildMovementSheet(data, 'ic'), buildMovementSheet(data, 'metal')];
 }
 
 function documentTitle(data: WarehouseStatementExportData): string {
-  return `Warehouse Statement · ${isMetal(data) ? 'Metal (INR)' : 'IC stock value (INR)'}`;
+  return `Warehouse Statement · INR · ${warehouseDisplayName(data)}`;
+}
+
+function docOptions(data: WarehouseStatementExportData) {
+  return {
+    stack: true as const,
+    kpiCards: buildKpiCards(data),
+    documentNo: data.documentNo,
+  };
 }
 
 export function exportWarehouseStatementPdf(data: WarehouseStatementExportData): boolean {
-  return printTallyLedgerPdf(buildWarehouseStatementSheets(data), documentTitle(data), {
-    documentNo: data.documentNo,
-    kpiCards: buildKpiCards(data),
-  });
+  return printTallyLedgerPdf(buildWarehouseStatementSheets(data), documentTitle(data), docOptions(data));
 }
 
 export function openWarehouseStatementPreview(data: WarehouseStatementExportData): void {
-  openTallyLedgerPreview(buildWarehouseStatementSheets(data), documentTitle(data), {
-    documentNo: data.documentNo,
-    kpiCards: buildKpiCards(data),
-  });
+  openTallyLedgerPreview(buildWarehouseStatementSheets(data), documentTitle(data), docOptions(data));
 }
 
 function styleSectionRow(row: ExcelJSTypes.Row) {
@@ -276,7 +294,6 @@ function styleTitle(sheet: ExcelJSTypes.Worksheet, title: string, subtitle: stri
   sheet.mergeCells(1, 1, 1, columns);
   sheet.getCell(1, 1).value = title;
   sheet.getCell(1, 1).font = { bold: true, size: 18, color: { argb: navy } };
-  sheet.getCell(1, 1).alignment = { vertical: 'middle' };
   sheet.getRow(1).height = 30;
   sheet.mergeCells(2, 1, 2, columns);
   sheet.getCell(2, 1).value = subtitle;
@@ -288,108 +305,135 @@ function safeFilenamePart(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 }
 
+function addLedgerSheet(
+  workbook: ExcelJSTypes.Workbook,
+  sheetName: string,
+  title: string,
+  data: WarehouseStatementExportData,
+  mode: 'ic' | 'metal',
+) {
+  const metal = mode === 'metal';
+  const stock = metal ? metalStockTotals(data) : icStockTotals(data);
+  const branch = branchLabel(data);
+  const lines = metal ? metalLines(data) : icLines(data);
+  let running = stock.opening;
+
+  const sheet = workbook.addWorksheet(sheetName, { views: [{ showGridLines: false }] });
+  const cols = 7;
+  sheet.columns = [
+    { width: 10 }, { width: 14 }, { width: 12 }, { width: 48 }, { width: 16 }, { width: 16 }, { width: 18 },
+  ];
+  styleTitle(sheet, title, `Period: ${data.periodLabel} · ${lines.length} entries`, cols);
+
+  const header = sheet.addRow(['Branch', 'Voucher', 'Voc Date', 'Narration', 'Debit', 'Credit', 'Balance']);
+  styleHeaderRow(header);
+  const bf = sheet.addRow(['', '', '', 'Balance B/F', '', '', running]);
+  bf.font = { bold: true };
+  bf.getCell(7).numFmt = metal ? quantityFormat : numberFormat;
+
+  for (const line of lines) {
+    const purchase = line.lineKind !== 'sale';
+    const quantity = metal
+      ? Number(line.metalWeightG ?? line.units) || 0
+      : icUnitsInr(Number(line.units) || 0);
+    const debit = purchase ? quantity : 0;
+    const credit = purchase ? 0 : quantity;
+    running += debit - credit;
+    const row = sheet.addRow([
+      branch,
+      lineReference(line),
+      formatVocDate(line.saleDate),
+      `${line.customerName} · ${activityLabel(line)} · ${moneyNote(line, metal)}`,
+      debit || '',
+      credit || '',
+      running,
+    ]);
+    row.getCell(5).numFmt = metal ? quantityFormat : numberFormat;
+    row.getCell(6).numFmt = metal ? quantityFormat : numberFormat;
+    row.getCell(7).numFmt = metal ? quantityFormat : numberFormat;
+  }
+
+  const footer = sheet.addRow(['', '', '', 'Closing', '', '', running]);
+  footer.font = { bold: true };
+  footer.getCell(7).numFmt = metal ? quantityFormat : numberFormat;
+  sheet.views = [{ state: 'frozen', ySplit: 4 }];
+}
+
 export async function exportWarehouseStatementXlsx(data: WarehouseStatementExportData): Promise<void> {
   const imported = await import('exceljs');
   const ExcelJS = imported.default;
   const workbook = new ExcelJS.Workbook();
-  const book = currency(data);
-  const qty = quantityName(data);
-  const metal = isMetal(data);
-  const summaryColumns = metal ? 7 : 6;
-  const stock = calculateTotals(data);
-  const financial = getFinancialTotals(data);
+  const name = warehouseDisplayName(data);
+  const ic = icStockTotals(data);
+  const metal = metalStockTotals(data);
+  const w = data.warehouses[0];
+
   workbook.creator = 'Himmath';
   workbook.subject = documentTitle(data);
   workbook.created = new Date();
 
   const summary = workbook.addWorksheet('Summary', { views: [{ showGridLines: false }] });
-  summary.columns = [
-    { width: 30 }, { width: 20 }, { width: 20 }, { width: 20 }, { width: 20 }, { width: 22 }, { width: 22 },
-  ];
-  styleTitle(summary, documentTitle(data), `Period: ${data.periodLabel}   |   Branch: ${data.branchName || 'HO'}`, summaryColumns);
+  summary.columns = [{ width: 28 }, { width: 22 }, { width: 14 }];
+  styleTitle(summary, documentTitle(data), `Warehouse: ${name}   |   Period: ${data.periodLabel}`, 3);
   summary.addRow([]);
-  const resultSection = summary.addRow(['PERIOD RESULT']);
-  summary.mergeCells(resultSection.number, 1, resultSection.number, summaryColumns);
-  styleSectionRow(resultSection);
-  const resultHeader = summary.addRow(['Measure', 'Amount', 'Book']);
-  styleHeaderRow(resultHeader);
-  const resultRows = [
-    ['Sales', financial.revenue, book],
-    ['Inventory cost', financial.cost, book],
-    [metal ? 'Metal P&L' : 'Gross profit', financial.profit, book],
-    ...(metal ? [['AED FX profit', financial.fxProfitAed, 'AED']] : []),
-  ];
-  for (const row of resultRows) {
-    const excelRow = summary.addRow(row);
-    excelRow.getCell(2).numFmt = numberFormat;
-  }
+  const kpiHeader = summary.addRow(['Measure', 'Amount', 'Book']);
+  styleHeaderRow(kpiHeader);
 
-  summary.addRow([]);
-  const stockSection = summary.addRow(['WAREHOUSE STOCK']);
-  summary.mergeCells(stockSection.number, 1, stockSection.number, summaryColumns);
-  styleSectionRow(stockSection);
-  const stockHeaders = summary.addRow([
-    'Warehouse', `Opening (${qty})`, `In (${qty})`, `Out (${qty})`, `Closing (${qty})`, `${metal ? 'Metal P&L' : 'Profit'} (${book})`, ...(metal ? ['FX Profit (AED)'] : []),
-  ]);
-  styleHeaderRow(stockHeaders);
-  for (const warehouse of data.warehouses) {
-    const row = summary.addRow([
-      warehouse.warehouseName,
-      metal ? warehouse.openingMetalG : icUnitsInr(warehouse.openingUnits),
-      metal ? warehouse.metalInG : icUnitsInr(warehouse.unitsIn),
-      metal ? warehouse.metalOutG : icUnitsInr(warehouse.unitsOut),
-      metal ? warehouse.closingMetalG : icUnitsInr(warehouse.closingUnits),
-      metal ? warehouse.metalProfitInr : warehouse.grossProfit,
-      ...(metal ? [warehouse.metalProfitAed] : []),
-    ]);
-    for (let col = 2; col <= 5; col += 1) row.getCell(col).numFmt = metal ? quantityFormat : numberFormat;
-    row.getCell(6).numFmt = numberFormat;
-    if (metal) row.getCell(7).numFmt = numberFormat;
-  }
-  const totalRow = summary.addRow([
-    'Total', stock.opening, stock.incoming, stock.outgoing, stock.closing, financial.profit,
-    ...(metal ? [financial.fxProfitAed] : []),
-  ]);
-  totalRow.font = { bold: true };
-  totalRow.eachCell(cell => { cell.border = { top: { style: 'thin', color: { argb: border } } }; });
-  for (let col = 2; col <= 5; col += 1) totalRow.getCell(col).numFmt = metal ? quantityFormat : numberFormat;
-  totalRow.getCell(6).numFmt = numberFormat;
-  if (metal) totalRow.getCell(7).numFmt = numberFormat;
-  summary.views = [{ state: 'frozen', ySplit: 5 }];
-
-  const transactions = workbook.addWorksheet('Transactions', { views: [{ showGridLines: false }] });
-  transactions.columns = [
-    { width: 14 }, { width: 16 }, { width: 24 }, { width: 28 }, { width: 16 },
-    { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 },
+  const rows: Array<[string, number, string]> = [
+    ['INR Opening', ic.opening, 'INR'],
+    ['INR In (Dr)', ic.incoming, 'INR'],
+    ['INR Out (Cr)', ic.outgoing, 'INR'],
+    ['INR Closing', ic.closing, 'INR'],
+    ['Metal opening', metal.opening, 'g'],
+    ['Metal in', metal.incoming, 'g'],
+    ['Metal out', metal.outgoing, 'g'],
+    ['Metal closing', metal.closing, 'g'],
+    ['IC Sales', w?.revenue ?? 0, 'AED'],
+    ['COGS', w?.cogs ?? 0, 'AED'],
+    ['IC P&L', w?.grossProfit ?? 0, 'AED'],
+    ['Metal P&L', w?.metalProfitInr ?? 0, 'INR'],
+    ['AED FX profit', w?.metalProfitAed ?? 0, 'AED'],
   ];
-  const transactionColumns = metal ? 10 : 9;
-  styleTitle(transactions, `${documentTitle(data)} · Transactions`, `Period: ${data.periodLabel}   |   ${selectedLines(data).length} entries`, transactionColumns);
-  const transactionHeader = transactions.addRow([
-    'Date', 'Reference', 'Warehouse', 'Party', 'Activity', metal ? 'Weight (g)' : 'Value (INR)', `Sales (${book})`, `Cost (${book})`, `${metal ? 'P&L' : 'Profit'} (${book})`, ...(metal ? ['FX Profit (AED)'] : []),
+  for (const [label, amount, book] of rows) {
+    const row = summary.addRow([label, amount, book]);
+    row.getCell(2).numFmt = book === 'g' ? quantityFormat : numberFormat;
+  }
+  summary.views = [{ state: 'frozen', ySplit: 4 }];
+
+  addLedgerSheet(workbook, 'IC stock (INR)', 'IC stock movement · INR', data, 'ic');
+  addLedgerSheet(workbook, 'Metal stock', 'Metal stock movement', data, 'metal');
+
+  const all = workbook.addWorksheet('All transactions', { views: [{ showGridLines: false }] });
+  all.columns = [
+    { width: 12 }, { width: 12 }, { width: 22 }, { width: 16 }, { width: 16 },
+    { width: 14 }, { width: 14 }, { width: 14 },
+  ];
+  styleTitle(all, 'Combined activity', `Period: ${data.periodLabel}`, 8);
+  const txHeader = all.addRow([
+    'Date', 'Ref', 'Party', 'Type', 'Amount (INR)', 'Sales', 'Cost', 'P&L',
   ]);
-  styleHeaderRow(transactionHeader);
-  transactions.autoFilter = {
-    from: { row: transactionHeader.number, column: 1 },
-    to: { row: transactionHeader.number, column: transactionColumns },
-  };
-  for (const line of selectedLines(data)) {
-    const row = transactions.addRow([
+  styleHeaderRow(txHeader);
+  for (const line of sortLines(data.lines)) {
+    const metalLine = isMetalLine(line);
+    const purchase = line.lineKind !== 'sale';
+    const movementInr = metalLine
+      ? purchase
+        ? lineCost(line, true)
+        : lineRevenue(line, true) || lineCost(line, true)
+      : icUnitsInr(Number(line.units) || 0);
+    const row = all.addRow([
       formatVocDate(line.saleDate),
       lineReference(line),
-      line.warehouseName,
       line.customerName,
-      line.lineKind === 'sale' ? 'Sale' : 'Purchase',
-      lineQuantity(line, data),
-      lineRevenue(line, data),
-      lineCost(line, data),
-      lineProfit(line, data),
-      ...(metal ? [lineFxProfitAed(line, data)] : []),
+      activityLabel(line),
+      movementInr,
+      lineRevenue(line, metalLine),
+      lineCost(line, metalLine),
+      lineProfit(line, metalLine),
     ]);
-    row.getCell(6).numFmt = metal ? quantityFormat : numberFormat;
-    for (let col = 7; col <= 9; col += 1) row.getCell(col).numFmt = numberFormat;
-    if (metal) row.getCell(10).numFmt = numberFormat;
+    row.getCell(5).numFmt = numberFormat;
+    for (let c = 6; c <= 8; c += 1) row.getCell(c).numFmt = numberFormat;
   }
-  transactions.views = [{ state: 'frozen', ySplit: 3 }];
 
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([new Uint8Array(buffer)], {
@@ -398,7 +442,7 @@ export async function exportWarehouseStatementXlsx(data: WarehouseStatementExpor
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `warehouse-statement-${metal ? 'metal-inr' : 'ic-inr'}-${safeFilenamePart(data.periodLabel) || 'period'}.xlsx`;
+  anchor.download = `warehouse-statement-${safeFilenamePart(name)}-${safeFilenamePart(data.periodLabel) || 'period'}.xlsx`;
   anchor.click();
   URL.revokeObjectURL(url);
 }

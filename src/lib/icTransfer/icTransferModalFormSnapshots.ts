@@ -36,6 +36,7 @@ export type ICSaleFormSnapshot = {
   priority: OrderPriority;
   address: string;
   imageUrl: string;
+  notes: string;
   deleteToken: string;
   metal: MetalSettlementFields;
   lab: LabTestFields;

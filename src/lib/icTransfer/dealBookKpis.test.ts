@@ -128,6 +128,39 @@ describe('warehouse KPI fixture Zak buy + Ronak sell', () => {
     assert.equal(slice.metalProfitAed, 0);
   });
 
+  it('AED closing is opening plus realized IC P&L (available capital)', () => {
+    const buy: ICPurchase = {
+      id: 'p-ic',
+      warehouseId: 'w1',
+      units: 1,
+      unitRate: 100,
+      aedTotal: 100,
+      settlementMode: 'cash',
+      createdAt: '2026-11-02T10:00:00.000Z',
+    };
+    const sell: ICSale = {
+      id: 's-ic',
+      customerName: 'Buyer',
+      warehouseId: 'w1',
+      units: 1,
+      unitRate: 120,
+      aedAmount: 120,
+      settlementMode: 'cash',
+      orderStatus: 'completed',
+      createdAt: '2026-11-03T10:00:00.000Z',
+    };
+    const books = computeCombinedTradeBookKpis(
+      [buy],
+      [sell],
+      range,
+      { aed: 0 },
+      [{ id: 'w1', openingStock: 0, openingAed: 0, openingInr: 0 }],
+    );
+    assert.equal(books.aed.closing, 20);
+    assert.equal(books.aed.periodDebit, 100);
+    assert.equal(books.aed.periodCredit, 120);
+  });
+
   it('INR strip: period net buy/sell, closing unsold metal is 0', () => {
     const books = computeCombinedTradeBookKpis([zakBuy], [ronakSell], range);
     assert.equal(books.inr.periodDebit, 2_99_88_000);

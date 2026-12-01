@@ -435,7 +435,7 @@ export default function CapitalScreen() {
                         <th className={icfTh}>Amount</th>
                         <th className={icfTh}>INR/AED</th>
                         <th className={icfTh}>AED eq</th>
-                        <th className={icfTh}>Notes</th>
+                        <th className={icfTh}>Narration</th>
                       </tr>
                     </thead>
                     <tbody>
