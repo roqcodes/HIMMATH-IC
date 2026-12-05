@@ -1,3 +1,4 @@
+import { calendarDayStartUtc } from '@/lib/businessTime';
 import { journalDealEntityId } from '@/lib/counterparties/counterpartyPartyJournals';
 import { getFormattedTxnId } from '@/lib/icTransferMappers';
 import type { ICPurchase, ICSale, ICFundVoucher } from '@/types';
@@ -166,7 +167,10 @@ export function journalStoryRank(referenceType?: string | null): number {
 function journalSortInstant(row: Pick<ICFundVoucher, 'voucherDate' | 'voucherNo' | 'createdAt'>): number {
   const ts = Date.parse(String(row.createdAt || ''));
   if (Number.isFinite(ts)) return ts;
-  const day = Date.parse(`${String(row.voucherDate || '').slice(0, 10)}T00:00:00Z`);
+  const dayStr = String(row.voucherDate || '').slice(0, 10);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(dayStr)
+    ? calendarDayStartUtc(dayStr).getTime()
+    : Number.NaN;
   if (Number.isFinite(day)) return day;
   return 0;
 }

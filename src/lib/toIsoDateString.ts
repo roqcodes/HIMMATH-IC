@@ -1,6 +1,6 @@
 import {
+  DEFAULT_BRANCH_TIMEZONE,
   parseCalendarDate,
-  resolveBranchTimeZone,
   todayInTimeZone,
   toBusinessDate,
 } from '@/lib/businessTime';
@@ -24,12 +24,12 @@ export function toIsoDateString(value: unknown): string {
   return raw.slice(0, 10);
 }
 
-/** Business voucher date for a purchase/sale/payment instant (`timestamptz`). */
+/** Business voucher date for a purchase/sale/payment instant (`timestamptz`). Always Dubai. */
 export function ledgerVoucherDateFromInstant(
   value: unknown,
-  timeZone?: string | null,
+  _timeZone?: string | null,
 ): string {
-  const tz = resolveBranchTimeZone(timeZone);
+  const tz = DEFAULT_BRANCH_TIMEZONE;
   if (value == null || value === '') return todayInTimeZone(tz);
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
     return value.trim();

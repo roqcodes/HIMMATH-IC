@@ -35,6 +35,7 @@ export function WarehouseKpiCell({
   align = 'left',
   count,
   sub,
+  className = '',
 }: {
   label: string;
   value: React.ReactNode;
@@ -42,6 +43,7 @@ export function WarehouseKpiCell({
   align?: 'left' | 'right' | 'center';
   count?: number;
   sub?: React.ReactNode;
+  className?: string;
 }) {
   const tones = {
     default: 'text-slate-900 dark:text-slate-100',
@@ -59,14 +61,11 @@ export function WarehouseKpiCell({
   };
 
   return (
-    <div className={`px-3 py-2.5 ${alignClass[align]}`}>
-      <p className="truncate text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-        {label}
-      </p>
-      <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <div className={`truncate text-sm font-bold tabular-nums leading-tight sm:text-base ${tones[tone]}`}>
-          {value}
-        </div>
+    <div className={`px-3 py-2.5 ${alignClass[align]} ${className}`.trim()}>
+      <div className="flex items-center justify-between gap-x-2">
+        <p className="min-w-0 flex-1 truncate text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          {label}
+        </p>
         {count !== undefined && (
           <span
             className="shrink-0 rounded-md border border-slate-200/90 bg-slate-100/80 px-1.5 py-px text-xs font-semibold tabular-nums text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
@@ -75,6 +74,9 @@ export function WarehouseKpiCell({
             {count.toLocaleString()}
           </span>
         )}
+      </div>
+      <div className={`mt-1 truncate text-sm font-bold tabular-nums leading-tight sm:text-base ${tones[tone]}`}>
+        {value}
       </div>
       {sub ? (
         <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">{sub}</div>
@@ -99,56 +101,71 @@ export default function WarehouseInventoryKpiGrid({
     <div className="mb-8 flex flex-col gap-4">
       {/* Container 1: Inventory & Transactions */}
       <section className={`${icfCard} overflow-hidden`} aria-label="Inventory & Transactions">
-        <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 border-b border-slate-100 dark:divide-slate-800 dark:border-slate-800 sm:grid-cols-3 lg:grid-cols-6">
-          <WarehouseKpiCell
-            label="IC Purchases"
-            value={<FmtLedgerInr amount={metrics.cashPurchaseInr} />}
-            tone="red"
-            count={metrics.cashPurchases}
-            sub={<FmtLedgerAed amount={metrics.cashPurchaseAed} />}
-          />
-          <WarehouseKpiCell
-            label="IC Sales"
-            value={<FmtLedgerInr amount={metrics.cashSaleInr} />}
-            tone="emerald"
-            count={metrics.cashSales}
-            sub={<FmtLedgerAed amount={metrics.cashSaleAed} />}
-          />
-          <WarehouseKpiCell
-            label="IC Stock"
-            value={<FmtLedgerInr amount={metrics.currentStock * INR_PER_UNIT} />}
-          />
+        <div className="grid grid-cols-1 gap-4 border-b border-slate-100 p-3 dark:border-slate-800 lg:grid-cols-2 lg:gap-6">
+          <div
+            className="grid grid-cols-2 divide-x divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-100 dark:divide-slate-800 dark:border-slate-800 sm:grid-cols-3"
+            aria-label="IC inventory"
+          >
+            <WarehouseKpiCell
+              label="IC Purchases"
+              value={<FmtLedgerInr amount={metrics.cashPurchaseInr} />}
+              tone="red"
+              count={metrics.cashPurchases}
+              sub={<FmtLedgerAed amount={metrics.cashPurchaseAed} />}
+            />
+            <WarehouseKpiCell
+              label="IC Sales"
+              value={<FmtLedgerInr amount={metrics.cashSaleInr} />}
+              tone="emerald"
+              count={metrics.cashSales}
+              sub={<FmtLedgerAed amount={metrics.cashSaleAed} />}
+            />
+            <WarehouseKpiCell
+              label="IC Stock"
+              value={<FmtLedgerInr amount={metrics.currentStock * INR_PER_UNIT} />}
+              className="col-span-2 sm:col-span-1"
+            />
+          </div>
 
-          <WarehouseKpiCell 
-            label="Metal Purchases" 
-            value={<FmtLedgerInr amount={metrics.metalPurchaseInr} />} 
-            tone="red"
-            count={metrics.metalPurchases}
-          />
-          <WarehouseKpiCell 
-            label="Metal Sales" 
-            value={<FmtLedgerInr amount={metrics.metalSaleInr} />} 
-            tone="emerald"
-            count={metrics.metalSales}
-          />
-          <WarehouseKpiCell
-            label="Metal Stock"
-            value={
-              <span className="flex flex-col gap-0.5">
-                <span>{formatMetalGrams(metrics.currentMetalG)}</span>
-                {Math.abs(metrics.metalStockInr) >= 0.005 ? (
-                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                    <FmtLedgerInr amount={metrics.metalStockInr} />
-                  </span>
-                ) : null}
-              </span>
-            }
-            tone="amber"
-          />
+          <div
+            className="grid grid-cols-2 divide-x divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-100 dark:divide-slate-800 dark:border-slate-800 sm:grid-cols-3"
+            aria-label="Metal inventory"
+          >
+            <WarehouseKpiCell
+              label="Metal Purchases"
+              value={<FmtLedgerInr amount={metrics.metalPurchaseInr} />}
+              tone="red"
+              count={metrics.metalPurchases}
+            />
+            <WarehouseKpiCell
+              label="Metal Sales"
+              value={<FmtLedgerInr amount={metrics.metalSaleInr} />}
+              tone="emerald"
+              count={metrics.metalSales}
+            />
+            <WarehouseKpiCell
+              label="Metal Stock"
+              value={
+                <span className="flex flex-col gap-0.5">
+                  <span>{formatMetalGrams(metrics.currentMetalG)}</span>
+                  {Math.abs(metrics.metalStockInr) >= 0.005 ? (
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      <FmtLedgerInr amount={metrics.metalStockInr} />
+                    </span>
+                  ) : null}
+                </span>
+              }
+              tone="amber"
+              className="col-span-2 sm:col-span-1"
+            />
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 divide-x divide-slate-100 bg-slate-50/50 dark:divide-slate-800 dark:bg-slate-900/20">
-          <div className="grid min-w-0 grid-cols-[2fr_1fr] divide-x divide-slate-200 dark:divide-slate-800">
+        <div className="grid grid-cols-1 gap-4 bg-slate-50/50 p-3 dark:bg-slate-900/20 lg:grid-cols-2 lg:gap-6">
+          <div
+            className="grid min-w-0 grid-cols-[2fr_1fr] divide-x divide-slate-200 overflow-hidden rounded-lg border border-slate-100 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950/40"
+            aria-label="IC P&L"
+          >
             <div className="min-w-0 px-3 py-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">IC P&amp;L</span>
@@ -174,7 +191,10 @@ export default function WarehouseInventoryKpiGrid({
               </p>
             </div>
           </div>
-          <div className="grid min-w-0 grid-cols-2">
+          <div
+            className="grid min-w-0 grid-cols-2 overflow-hidden rounded-lg border border-slate-100 bg-white dark:border-slate-800 dark:bg-slate-950/40"
+            aria-label="Metal P&L"
+          >
             <div className="min-w-0 px-3 py-2">
               <p className="truncate text-[10px] font-bold uppercase tracking-wider text-slate-400">Metal P&amp;L (INR)</p>
               <p className={`mt-1 truncate text-base font-bold tabular-nums sm:text-lg ${metrics.metalProfitInr >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
@@ -224,7 +244,7 @@ export default function WarehouseInventoryKpiGrid({
                   ? 'emerald'
                   : 'red'
             }
-            sub="incl. P&L"
+            sub="incl. AED P&L"
           />
         </div>
 

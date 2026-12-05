@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import AsicFormField from '@/components/asic/AsicFormField';
 import { asicInput } from '@/components/asic/ui';
+import { formatBranchDateTime, todayInTimeZone, DEFAULT_BRANCH_TIMEZONE } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { postPartyPaymentReceiptAction } from '@/app/actions/partyPaymentReceiptActions';
 import ManagerCustomerFields from '@/components/ic-transfer/shared/ManagerCustomerFields';
@@ -72,13 +73,7 @@ function PrField({
 }
 
 function formatModalTimestamp(d: Date): string {
-  return d.toLocaleString(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatBranchDateTime(d);
 }
 
 export default function PartyPaymentReceiptModal({
@@ -95,7 +90,7 @@ export default function PartyPaymentReceiptModal({
   const [aedAgentId, setAedAgentId] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [amount, setAmount] = useState(0);
-  const [voucherDate, setVoucherDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [voucherDate, setVoucherDate] = useState(() => todayInTimeZone(DEFAULT_BRANCH_TIMEZONE));
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [now, setNow] = useState<Date | null>(null);
@@ -114,7 +109,7 @@ export default function PartyPaymentReceiptModal({
   useEffect(() => {
     if (!open) return;
     setNow(new Date());
-    setVoucherDate(new Date().toISOString().slice(0, 10));
+    setVoucherDate(todayInTimeZone(DEFAULT_BRANCH_TIMEZONE));
     setAmount(0);
     setNotes('');
     setManagerId('');

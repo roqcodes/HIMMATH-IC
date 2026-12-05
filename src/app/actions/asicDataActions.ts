@@ -2,7 +2,7 @@
 
 import { getCurrentUserAction } from '@/app/actions/auth';
 import type { DbActionResult, InitialDataPayload, TransactionalDataPayload } from '@/lib/dbActionTypes';
-import { query, runQueryBatch } from '@/lib/db';
+import { query } from '@/lib/db';
 import { ensureDbSchema } from '@/lib/dbSchema';
 import { resolveBranchTimeZone } from '@/lib/businessTime';
 import { normalizeHiddenPages } from '@/lib/branchPages';
@@ -90,56 +90,68 @@ function mapBranchRow(r: Record<string, unknown>): Branch {
   };
 }
 
-async function loadBranches(branchId: string | null) {
-  if (branchId) {
-    return query(`${BRANCHES_SELECT} AND id = $1 ORDER BY name ASC`, [branchId]);
-  }
-  return query(`${BRANCHES_SELECT} ORDER BY name ASC`);
-}
-
-async function loadSuppliers(branchId: string | null) {
-  if (branchId) {
-    return query(
-      `SELECT ${COUNTERPARTY_SELECT}
-       FROM ic_counterparties WHERE branch_id = $1 OR branch_id IS NULL`,
-      [branchId],
-    );
-  }
-  return query(`SELECT ${COUNTERPARTY_SELECT} FROM ic_counterparties`);
-}
-
 const WAREHOUSE_DESK_FILTER = `COALESCE(w.desk_kind, 'warehouse') <> 'branch'`;
 
-async function loadWarehouses(branchId: string | null) {
-  if (branchId) {
-    return query(`${IC_WAREHOUSE_SELECT} WHERE w.branch_id = $1 AND ${WAREHOUSE_DESK_FILTER}`, [branchId]);
-  }
-  return query(`${IC_WAREHOUSE_SELECT} WHERE ${WAREHOUSE_DESK_FILTER}`);
+function jsonRows(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
 }
 
-async function loadIcBranches() {
-  return query(`${IC_BRANCH_SELECT} ORDER BY b.name ASC`);
-}
+/** One round-trip for every page bootstrap (reference data + latest deals). */
+async function loadAsicBootstrap(branchId: string | null, mode: 'full' | 'tx') {
+  const supplierClause = branchId
+    ? 'WHERE ($1::text IS NULL OR branch_id = $1 OR branch_id IS NULL)'
+    : '';
+  const warehouseClause = branchId
+    ? `WHERE ${WAREHOUSE_DESK_FILTER} AND ($1::text IS NULL OR w.branch_id = $1)`
+    : `WHERE ${WAREHOUSE_DESK_FILTER}`;
+  const purchaseWhere = branchId
+    ? `LEFT JOIN ic_warehouses w ON w.id = p.warehouse_id
+       WHERE ($1::text IS NULL OR w.branch_id = $1 OR w.branch_id IS NULL)`
+    : '';
 
-async function loadPurchases(branchId: string | null) {
-  if (branchId) {
-    return query(
-      `${IC_PURCHASE_SELECT}
-       LEFT JOIN ic_warehouses w ON w.id = p.warehouse_id
-       WHERE w.branch_id = $1 OR w.branch_id IS NULL
-       ORDER BY p.created_at DESC LIMIT 200`,
-      [branchId],
-    );
-  }
-  return query(`${IC_PURCHASE_SELECT} ORDER BY p.created_at DESC LIMIT 200`);
-}
+  const txSql = `
+    SELECT
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         ${BRANCHES_SELECT} ${branchId ? 'AND ($1::text IS NULL OR id = $1)' : ''}
+         ORDER BY name ASC
+      ) t) AS branches,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         ${IC_PURCHASE_SELECT} ${purchaseWhere}
+         ORDER BY p.created_at DESC LIMIT 200
+      ) t) AS purchases,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         ${IC_SALES_SELECT} ORDER BY s.created_at DESC LIMIT 200
+      ) t) AS sales,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         SELECT * FROM ic_warehouse_transactions ORDER BY created_at DESC LIMIT 400
+      ) t) AS warehouse_tx
+      ${
+        mode === 'full'
+          ? `,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         SELECT id, name, country, created_at FROM ic_regions
+      ) t) AS regions,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         SELECT ${COUNTERPARTY_SELECT} FROM ic_counterparties ${supplierClause}
+      ) t) AS suppliers,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         ${IC_WAREHOUSE_SELECT} ${warehouseClause}
+      ) t) AS warehouses,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         ${IC_BRANCH_SELECT} ORDER BY b.name ASC
+      ) t) AS ic_branches,
+      (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
+         ${IC_RATE_GROUPS_WITH_MEMBERS_SELECT}
+      ) t) AS rate_groups,
+      (SELECT row_to_json(t) FROM (
+         SELECT sales_enabled, auto_rate_reset_enabled, warehouse_fulfillment_enabled, updated_at, updated_by
+         FROM ic_transfer_settings WHERE id = 'global' LIMIT 1
+      ) t) AS transfer_settings`
+          : ''
+      }`;
 
-async function loadSales(_ctx: FetchContext) {
-  return query(`${IC_SALES_SELECT} ORDER BY s.created_at DESC LIMIT 200`);
-}
-
-async function loadWarehouseTransactions(_branchId: string | null) {
-  return query('SELECT * FROM ic_warehouse_transactions ORDER BY created_at DESC LIMIT 400');
+  const res = await query(txSql, branchId ? [branchId] : []);
+  return res.rows[0] as Record<string, unknown>;
 }
 
 async function postProcessSalesAndRates(
@@ -164,16 +176,10 @@ export async function fetchAsicTransactionalDataAction(
 ): Promise<DbActionResult<TransactionalDataPayload>> {
   try {
     const ctx = await resolveFetchContext(branchSlug, knownUser);
+    const bundle = await loadAsicBootstrap(ctx.branchId, 'tx');
 
-    const [branchesRes, icPurchasesRes, icSalesRes, icWarehouseTxRes] = await runQueryBatch([
-      () => loadBranches(ctx.branchId),
-      () => loadPurchases(ctx.branchId),
-      () => loadSales(ctx),
-      () => loadWarehouseTransactions(ctx.branchId),
-    ]);
-
-    const branches = branchesRes.rows.map(r => mapBranchRow(r as Record<string, unknown>));
-    const { icSales } = await postProcessSalesAndRates(ctx, icSalesRes, { rows: [] });
+    const branches = jsonRows(bundle.branches).map(r => mapBranchRow(r));
+    const { icSales } = await postProcessSalesAndRates(ctx, { rows: jsonRows(bundle.sales) }, { rows: [] });
 
     const finalBranches = ctx.branchId ? branches.filter(b => b.id === ctx.branchId) : branches;
 
@@ -182,9 +188,9 @@ export async function fetchAsicTransactionalDataAction(
       data: {
         globalBranches: branches,
         branches: finalBranches,
-        icPurchases: icPurchasesRes.rows.map(r => mapICPurchaseRow(r)),
+        icPurchases: jsonRows(bundle.purchases).map(r => mapICPurchaseRow(r)),
         icSales,
-        icWarehouseTransactions: icWarehouseTxRes.rows.map(r => mapICWarehouseTransactionRow(r)),
+        icWarehouseTransactions: jsonRows(bundle.warehouse_tx).map(r => mapICWarehouseTransactionRow(r)),
       },
     };
   } catch (error: unknown) {
@@ -210,52 +216,33 @@ export async function fetchAsicInitialDataAction(
       }
     }
 
-    const [
-      branchesRes,
-      icRegionsRes,
-      icSuppliersRes,
-      icWarehousesRes,
-      icBranchesRes,
-      icTransferSettingsRes,
-      icRateGroupsRes,
-      icPurchasesRes,
-      icSalesRes,
-      icWarehouseTxRes,
-    ] = await runQueryBatch([
-      () => loadBranches(ctx.branchId),
-      () => query('SELECT id, name, country, created_at FROM ic_regions'),
-      () => loadSuppliers(ctx.branchId),
-      () => loadWarehouses(ctx.branchId),
-      () => loadIcBranches(),
-      () =>
-        query(
-          `SELECT sales_enabled, auto_rate_reset_enabled, warehouse_fulfillment_enabled, updated_at, updated_by
-           FROM ic_transfer_settings WHERE id = 'global' LIMIT 1`,
-        ),
-      () => query(IC_RATE_GROUPS_WITH_MEMBERS_SELECT),
-      () => loadPurchases(ctx.branchId),
-      () => loadSales(ctx),
-      () => loadWarehouseTransactions(ctx.branchId),
-    ]);
+    const bundle = await loadAsicBootstrap(ctx.branchId, 'full');
 
-    const branches = branchesRes.rows.map(r => mapBranchRow(r as Record<string, unknown>));
-    const { icSales, icRateGroups } = await postProcessSalesAndRates(ctx, icSalesRes, icRateGroupsRes);
+    const branches = jsonRows(bundle.branches).map(r => mapBranchRow(r));
+    const { icSales, icRateGroups } = await postProcessSalesAndRates(
+      ctx,
+      { rows: jsonRows(bundle.sales) },
+      { rows: jsonRows(bundle.rate_groups) },
+    );
     const finalBranches = ctx.branchId ? branches.filter(b => b.id === ctx.branchId) : branches;
+    const settingsRow = bundle.transfer_settings
+      ? (bundle.transfer_settings as Record<string, unknown>)
+      : undefined;
 
     return {
       success: true,
       data: {
         globalBranches: branches,
         branches: finalBranches,
-        icRegions: icRegionsRes.rows.map(r => mapICRegionRow(r)),
-        icSuppliers: icSuppliersRes.rows.map(r => mapICCounterpartyRow(r)),
-        icWarehouses: icWarehousesRes.rows.map(r => mapICWarehouseRow(r)),
-        icBranches: icBranchesRes.rows.map(r => mapICBranchRow(r)),
+        icRegions: jsonRows(bundle.regions).map(r => mapICRegionRow(r)),
+        icSuppliers: jsonRows(bundle.suppliers).map(r => mapICCounterpartyRow(r)),
+        icWarehouses: jsonRows(bundle.warehouses).map(r => mapICWarehouseRow(r)),
+        icBranches: jsonRows(bundle.ic_branches).map(r => mapICBranchRow(r)),
         icRateGroups,
-        icTransferSettings: mapICTransferSettingsRow(icTransferSettingsRes.rows[0]),
-        icPurchases: icPurchasesRes.rows.map(r => mapICPurchaseRow(r)),
+        icTransferSettings: mapICTransferSettingsRow(settingsRow),
+        icPurchases: jsonRows(bundle.purchases).map(r => mapICPurchaseRow(r)),
         icSales,
-        icWarehouseTransactions: icWarehouseTxRes.rows.map(r => mapICWarehouseTransactionRow(r)),
+        icWarehouseTransactions: jsonRows(bundle.warehouse_tx).map(r => mapICWarehouseTransactionRow(r)),
       },
     };
   } catch (error: unknown) {

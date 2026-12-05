@@ -322,11 +322,19 @@ export default function ICTransferDashboard() {
 
     const getGroupKey = (dateStr: string) => {
       const [year, month, day] = toBusinessDate(dateStr, DEFAULT_BRANCH_TIMEZONE).split('-').map(Number);
-      const d = new Date(year, month - 1, day, 12);
+      const d = new Date(Date.UTC(year, month - 1, day, 12));
       if (groupByMonth) {
-        return d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+        return d.toLocaleDateString('en-US', {
+          month: 'short',
+          year: '2-digit',
+          timeZone: DEFAULT_BRANCH_TIMEZONE,
+        });
       }
-      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      return d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        timeZone: DEFAULT_BRANCH_TIMEZONE,
+      });
     };
 
     filteredPurchases.forEach(p => {

@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { formatBranchDate, formatBranchTime } from '@/lib/businessTime';
 import { formatAmount } from '@/lib/icTransfer/rateCalculations';
 
 export function ModalDetailRow({ label, value }: { label: string; value: React.ReactNode }) {
@@ -30,8 +31,8 @@ export function formatModalDateTime(iso?: string) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return { date: '—', time: '' };
   return {
-    date: d.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' }),
-    time: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    date: formatBranchDate(d),
+    time: formatBranchTime(d),
   };
 }
 

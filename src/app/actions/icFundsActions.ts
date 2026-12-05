@@ -1,5 +1,6 @@
 'use server';
 
+import { after } from 'next/server';
 import { query, runQueryBatch, withTransaction } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
 import { logger } from '@/lib/logger';
@@ -61,7 +62,14 @@ import {
   type MetalWeightEvent,
   type WarehouseInventoryEvent,
 } from '@/lib/icFunds/warehouseProfit';
-import { resolveBranchTimeZone } from '@/lib/businessTime';
+import {
+  calendarDayEndInclusiveUtc,
+  calendarDayStartUtc,
+  DEFAULT_BRANCH_TIMEZONE,
+  sqlTimestamptzBeforeNextCalendarDay,
+  sqlTimestamptzOnOrAfterCalendarDay,
+  toBusinessDate,
+} from '@/lib/businessTime';
 import { queryMetalPlPeriodKpis } from '@/lib/icFunds/metalPlPeriodKpis';
 import type { ICFundProfitLossReport } from '@/lib/icFunds/plReportTypes';
 import {
@@ -74,6 +82,7 @@ import {
 import { sqlExcludeVoidIcSales } from '@/lib/icFunds/icTransferReportFilters';
 import { isMetalAedPayment, normalizeMetalPaymentMethod } from '@/lib/domain/books';
 import { bookedMetalAed, bookedMetalInr } from '@/lib/icTransfer/metalSplit';
+import { dealPurchaseAed, dealSaleAed } from '@/lib/icTransfer/dealBookKpis';
 import {
   ensureLinkedAccount,
   syncICPurchaseToICFunds,
@@ -672,9 +681,7 @@ export async function getICFundVoucherPageAction(params: {
   try {
     const book = params.book === 'INR' ? 'INR' : 'AED';
     if (book === 'INR') {
-      await withTransaction(async client => {
-        await ensureInrCashTill(client, HQ_IC_FUNDS_BRANCH_ID);
-      });
+      await ensureInrCashTill({ query }, HQ_IC_FUNDS_BRANCH_ID);
     }
     const fromSql = book === 'INR' ? INR_VOUCHER_FROM_SQL_SHARED : VOUCHER_FROM_SQL;
     const listColumns = book === 'INR' ? INR_VOUCHER_LIST_SELECT_COLUMNS : VOUCHER_LIST_SELECT_COLUMNS;
@@ -874,9 +881,7 @@ export async function listICFundAccountsLiteAction(
   if (!access.ok) return [];
   try {
     if (book === 'INR') {
-      await withTransaction(async client => {
-        await ensureInrCashTill(client, HQ_IC_FUNDS_BRANCH_ID);
-      });
+      await ensureInrCashTill({ query }, HQ_IC_FUNDS_BRANCH_ID);
       const res = await query(
         `${inrAccountBalanceSelectSql({ branchParam: '$1', includeLedgerTotals: true })}
          WHERE a.branch_id = $1
@@ -1174,9 +1179,7 @@ export async function listICFundVouchersAction(params: {
 
   try {
     if (book === 'INR') {
-      await withTransaction(async client => {
-        await ensureInrCashTill(client, HQ_IC_FUNDS_BRANCH_ID);
-      });
+      await ensureInrCashTill({ query }, HQ_IC_FUNDS_BRANCH_ID);
     }
     const fromSql = book === 'INR' ? INR_VOUCHER_FROM_SQL_SHARED : VOUCHER_FROM_SQL;
     const listColumns = book === 'INR' ? INR_VOUCHER_LIST_SELECT_COLUMNS : VOUCHER_LIST_SELECT_COLUMNS;
@@ -1257,8 +1260,8 @@ export async function listWarehouseDealVouchersAction(params: {
   const endDate = params.endDate?.trim() || null;
 
   const dealDateSql = (alias: string) =>
-    `AND ($3::date IS NULL OR ${alias}.created_at >= $3::date)
-     AND ($4::date IS NULL OR ${alias}.created_at < ($4::date + interval '1 day'))`;
+    `AND ($3::date IS NULL OR ${sqlTimestamptzOnOrAfterCalendarDay(`${alias}.created_at`, '$3')})
+     AND ($4::date IS NULL OR ${sqlTimestamptzBeforeNextCalendarDay(`${alias}.created_at`, '$4')})`;
 
   const dealIdSql = (alias: string) => `CAST(${alias}.id AS text) = CAST(v.reference_id AS text)`;
   // Metal INR journals append account-role codes to reference_id (saleId#prcs).
@@ -1612,8 +1615,8 @@ export async function listCounterpartyDealVouchersAction(params: {
   const endDate = params.endDate?.trim() || null;
 
   const dealDateSql = (alias: string) =>
-    `AND ($3::date IS NULL OR ${alias}.created_at >= $3::date)
-     AND ($4::date IS NULL OR ${alias}.created_at < ($4::date + interval '1 day'))`;
+    `AND ($3::date IS NULL OR ${sqlTimestamptzOnOrAfterCalendarDay(`${alias}.created_at`, '$3')})
+     AND ($4::date IS NULL OR ${sqlTimestamptzBeforeNextCalendarDay(`${alias}.created_at`, '$4')})`;
 
   const agentOnPurchase = `EXISTS (
       SELECT 1 FROM ic_aed_agents aa
@@ -2091,9 +2094,11 @@ export async function postICFundVoucherAction(input: unknown): Promise<ActionRes
         branchId: HQ_IC_FUNDS_BRANCH_ID,
         after: { voucherType: parsed.data.voucherType, amount, book: 'INR' },
       });
-      revalidatePath('/admin/counterparties');
-      revalidatePath('/admin/payments');
-      revalidatePath('/admin/receipts');
+      after(() => {
+        revalidatePath('/admin/counterparties');
+        revalidatePath('/admin/payments');
+        revalidatePath('/admin/receipts');
+      });
       const res = await query(`${INR_VOUCHER_DETAIL_SELECT_SQL} WHERE v.id = $1`, [id]);
       return { success: true, data: mapVoucher(res.rows[0] as Record<string, unknown>) };
     } catch (err) {
@@ -2166,20 +2171,6 @@ export async function postICFundVoucherAction(input: unknown): Promise<ActionRes
         }
       }
 
-      await client.query(
-        `INSERT INTO ic_fund_voucher_counters (branch_id, last_no)
-         VALUES ($1, 0)
-         ON CONFLICT (branch_id) DO NOTHING`,
-        [parsed.data.branchId],
-      );
-      const counter = await client.query(
-        `UPDATE ic_fund_voucher_counters
-         SET last_no = last_no + 1
-         WHERE branch_id = $1
-         RETURNING last_no`,
-        [parsed.data.branchId],
-      );
-      const voucherNo = Number(counter.rows[0]?.last_no) || 1;
       const voucherId = `ICFV-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
       const partyRef = accountingVoucherPartyRef(parsed.data.voucherType, debit, credit);
       const narrationLabel =
@@ -2193,16 +2184,23 @@ export async function postICFundVoucherAction(input: unknown): Promise<ActionRes
       const voucherNotes = formatDealVoucherNotes(voucherId, parsed.data.notes, narrationLabel);
 
       await client.query(
-        `INSERT INTO ic_fund_vouchers (
+        `WITH ctr AS (
+           INSERT INTO ic_fund_voucher_counters (branch_id, last_no)
+           VALUES ($1, 1)
+           ON CONFLICT (branch_id) DO UPDATE SET last_no = ic_fund_voucher_counters.last_no + 1
+           RETURNING last_no
+         )
+         INSERT INTO ic_fund_vouchers (
            id, branch_id, voucher_no, voucher_type, voucher_date,
            debit_account_id, credit_account_id, amount, notes,
            created_by, created_by_name, created_by_user_id,
            reference_type, reference_id, idempotency_key, manager_id, aed_agent_id
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+         )
+         SELECT $2, $1, ctr.last_no, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+         FROM ctr`,
         [
-          voucherId,
           parsed.data.branchId,
-          voucherNo,
+          voucherId,
           parsed.data.voucherType,
           parsed.data.voucherDate,
           parsed.data.debitAccountId,
@@ -2231,9 +2229,11 @@ export async function postICFundVoucherAction(input: unknown): Promise<ActionRes
       after: { voucherType: parsed.data.voucherType, amount },
     });
 
-    revalidatePath('/admin/counterparties');
-    revalidatePath('/admin/payments');
-    revalidatePath('/admin/receipts');
+    after(() => {
+      revalidatePath('/admin/counterparties');
+      revalidatePath('/admin/payments');
+      revalidatePath('/admin/receipts');
+    });
     const res = await query(`${VOUCHER_DETAIL_SELECT_SQL} WHERE v.id = $1`, [id]);
     return { success: true, data: mapVoucher(res.rows[0] as Record<string, unknown>) };
   } catch (err) {
@@ -3483,20 +3483,12 @@ export async function getICFundProfitLossReportAction(
   const endDate = parsed.data.endDate ?? null;
 
   try {
-    const tzRes = await query(`SELECT timezone FROM branches WHERE id = $1 LIMIT 1`, [
-      parsed.data.branchId,
-    ]);
-    const branchTimeZone = resolveBranchTimeZone(
-      tzRes.rows[0]?.timezone != null ? String(tzRes.rows[0].timezone) : null,
-    );
-
     const [metalPl, warehousePl] = await Promise.all([
       queryMetalPlPeriodKpis({
         branchId: parsed.data.branchId,
         startDate,
         endDate,
         warehouseId: parsed.data.warehouseId,
-        branchTimeZone,
       }),
       getICWarehousePLReportAction({
         branchId: parsed.data.branchId,
@@ -3562,20 +3554,19 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
   const isHqLedger = isHqIcFundsBranchId(branchId);
 
   try {
-    const asOfEnd = endDate ? new Date(`${endDate}T23:59:59.999Z`) : null;
-    const periodStartMs = startDate ? new Date(`${startDate}T00:00:00.000Z`).getTime() : null;
-    const periodEndMs = asOfEnd?.getTime() ?? null;
+    const periodStartMs = startDate ? calendarDayStartUtc(startDate).getTime() : null;
+    const periodEndMs = endDate ? calendarDayEndInclusiveUtc(endDate).getTime() : null;
 
     const branchFilter = isHqLedger ? '' : `AND (w.branch_id = $1 OR w.branch_id IS NULL)`;
     const endSql = endDate
       ? isHqLedger
-        ? `AND p.created_at < ($1::date + interval '1 day')`
-        : `AND p.created_at < ($2::date + interval '1 day')`
+        ? `AND ${sqlTimestamptzBeforeNextCalendarDay('p.created_at', '$1')}`
+        : `AND ${sqlTimestamptzBeforeNextCalendarDay('p.created_at', '$2')}`
       : '';
     const endSaleSql = endDate
       ? isHqLedger
-        ? `AND s.created_at < ($1::date + interval '1 day')`
-        : `AND s.created_at < ($2::date + interval '1 day')`
+        ? `AND ${sqlTimestamptzBeforeNextCalendarDay('s.created_at', '$1')}`
+        : `AND ${sqlTimestamptzBeforeNextCalendarDay('s.created_at', '$2')}`
       : '';
     const branchParams = isHqLedger
       ? endDate
@@ -3602,10 +3593,12 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
          p.created_at,
          p.notes,
          w.name AS warehouse_name,
-         cp.name AS supplier_name
+         cp.name AS supplier_name,
+         mgr.name AS manager_name
        FROM ic_purchases p
        JOIN ic_warehouses w ON w.id = p.warehouse_id
        LEFT JOIN ic_counterparties cp ON cp.id = p.counterparty_id
+       LEFT JOIN ic_counterparties mgr ON mgr.id = p.manager_id
        WHERE p.warehouse_id IS NOT NULL ${branchFilter} ${endSql}
        ORDER BY p.created_at ASC, p.id ASC`,
       branchParams,
@@ -3633,9 +3626,11 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
          s.metal_rate_aed_per_g,
          s.notes,
          s.created_at AS sale_at,
-         w.name AS warehouse_name
+         w.name AS warehouse_name,
+         mgr.name AS manager_name
        FROM ic_sales s
        JOIN ic_warehouses w ON w.id = s.warehouse_id
+       LEFT JOIN ic_counterparties mgr ON mgr.id = s.manager_id
        WHERE s.warehouse_id IS NOT NULL
          AND COALESCE(s.order_status, 'completed') NOT IN (
            'branch_rejected', 'admin_rejected', 'wh_rejected', 'da_rejected',
@@ -3798,10 +3793,11 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
             lineKind: 'metal_purchase',
             saleId: purchaseId,
             eventAtMs: purchaseMs,
-            saleDate: isoDate(createdAt),
+            saleDate: toBusinessDate(createdAt, DEFAULT_BRANCH_TIMEZONE),
             warehouseId,
             warehouseName: String(row.warehouse_name ?? 'Warehouse'),
             customerName: String(row.supplier_name ?? 'Supplier'),
+            managerName: row.manager_name ? String(row.manager_name) : undefined,
             units: metalWg,
             saleRate: 0,
             revenue: 0,
@@ -3853,10 +3849,11 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           lineKind: 'ic_purchase',
           saleId: purchaseId,
           eventAtMs: purchaseMs,
-          saleDate: isoDate(new Date(purchaseMs)),
+          saleDate: toBusinessDate(new Date(purchaseMs), DEFAULT_BRANCH_TIMEZONE),
           warehouseId,
           warehouseName: String(row.warehouse_name ?? 'Warehouse'),
           customerName: String(row.supplier_name ?? 'Supplier'),
+          managerName: row.manager_name ? String(row.manager_name) : undefined,
           units,
           saleRate: Number(row.unit_rate) || 0,
           revenue: 0,
@@ -3953,13 +3950,48 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
     }
 
     const saleNotes = new Map<string, string>();
+    const saleManagers = new Map<string, string>();
     for (const row of allSalesRes.rows) {
+      const id = String(row.id);
       const note = row.notes != null ? String(row.notes).trim() : '';
-      if (note) saleNotes.set(String(row.id), note);
+      if (note) saleNotes.set(id, note);
+      const mgr = row.manager_name != null ? String(row.manager_name).trim() : '';
+      if (mgr) saleManagers.set(id, mgr);
     }
 
-    const retainedProfitAed = new Map<string, number>();
     const retainedProfitInr = new Map<string, number>();
+    const retainedProfitAed = new Map<string, number>();
+
+    const aedAgentBeforeNet = new Map<string, number>();
+    if (periodStartMs != null) {
+      for (const [warehouseId, plist] of purchasesByWarehouse) {
+        for (const p of plist) {
+          if (!p.createdAt) continue;
+          const ms = new Date(p.createdAt).getTime();
+          if (Number.isFinite(ms) && ms < periodStartMs) {
+            aedAgentBeforeNet.set(
+              warehouseId,
+              (aedAgentBeforeNet.get(warehouseId) ?? 0) + dealPurchaseAed(p),
+            );
+          }
+        }
+      }
+      for (const [warehouseId, slist] of salesByWarehouseForIc) {
+        for (const s of slist) {
+          const ms = new Date(s.createdAt || '').getTime();
+          if (Number.isFinite(ms) && ms < periodStartMs) {
+            aedAgentBeforeNet.set(
+              warehouseId,
+              (aedAgentBeforeNet.get(warehouseId) ?? 0) - dealSaleAed(s),
+            );
+          }
+        }
+      }
+    }
+    const resolveOpeningAed = (warehouseId: string) =>
+      (warehouseOpeningAed.get(warehouseId) ?? 0) +
+      (aedAgentBeforeNet.get(warehouseId) ?? 0) +
+      (retainedProfitAed.get(warehouseId) ?? 0);
 
     const warehouseSummaries = new Map<
       string,
@@ -4059,6 +4091,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           warehouseId,
           warehouseName: sale.warehouseName,
           customerName: sale.customerName,
+          managerName: saleManagers.get(sale.id),
           units: margin.deliveredUnits,
           saleRate: margin.saleRate,
           revenue: margin.revenue,
@@ -4079,7 +4112,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
 
       warehouseSummaries.set(warehouseId, {
         warehouseName,
-        openingAed: (warehouseOpeningAed.get(warehouseId) ?? 0) + (retainedProfitAed.get(warehouseId) ?? 0),
+        openingAed: resolveOpeningAed(warehouseId),
         openingInr: retainedProfitInr.get(warehouseId) ?? 0,
         purchaseUnits: Number(pool.units.toFixed(8)),
         purchaseCost: Number(pool.cost.toFixed(2)),
@@ -4096,7 +4129,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
     for (const [warehouseId, metalSales] of metalSalesByWarehouse) {
       const existing = warehouseSummaries.get(warehouseId) ?? {
         warehouseName: warehouseMeta.get(warehouseId) ?? 'Warehouse',
-        openingAed: (warehouseOpeningAed.get(warehouseId) ?? 0) + (retainedProfitAed.get(warehouseId) ?? 0),
+        openingAed: resolveOpeningAed(warehouseId),
         openingInr: retainedProfitInr.get(warehouseId) ?? 0,
         purchaseUnits: 0,
         purchaseCost: 0,
@@ -4142,13 +4175,13 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           saleSplitAedPaid: sale.splitAedPaid,
         });
         if (periodStartMs != null && saleMs < periodStartMs) {
-          retainedProfitAed.set(
-            warehouseId,
-            (retainedProfitAed.get(warehouseId) ?? 0) + (Number(pl.bookedProfitAed) || 0),
-          );
           retainedProfitInr.set(
             warehouseId,
             (retainedProfitInr.get(warehouseId) ?? 0) + (Number(pl.bookedProfitInr) || 0),
+          );
+          retainedProfitAed.set(
+            warehouseId,
+            (retainedProfitAed.get(warehouseId) ?? 0) + (Number(pl.bookedProfitAed) || 0),
           );
           continue;
         }
@@ -4170,6 +4203,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
           warehouseId,
           warehouseName: sale.warehouseName,
           customerName: sale.customerName,
+          managerName: saleManagers.get(sale.id),
           units: sale.saleG,
           saleRate: 0,
           revenue: isAedMetal ? sale.saleAed : sale.saleInr,
@@ -4194,8 +4228,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
 
       warehouseSummaries.set(warehouseId, {
         ...existing,
-        openingAed:
-          (warehouseOpeningAed.get(warehouseId) ?? 0) + (retainedProfitAed.get(warehouseId) ?? 0),
+        openingAed: resolveOpeningAed(warehouseId),
         openingInr: retainedProfitInr.get(warehouseId) ?? 0,
         metalProfitAed: Number(metalProfitAed.toFixed(2)),
         metalProfitInr: Number(metalProfitInr.toFixed(2)),
@@ -4208,7 +4241,7 @@ export async function getICWarehousePLReportAction(params: unknown): Promise<
       if (warehouseSummaries.has(warehouseId)) continue;
       warehouseSummaries.set(warehouseId, {
         warehouseName: warehouseMeta.get(warehouseId) ?? 'Warehouse',
-        openingAed: (warehouseOpeningAed.get(warehouseId) ?? 0) + (retainedProfitAed.get(warehouseId) ?? 0),
+        openingAed: resolveOpeningAed(warehouseId),
         openingInr: retainedProfitInr.get(warehouseId) ?? 0,
         purchaseUnits: 0,
         purchaseCost: 0,
@@ -4346,13 +4379,13 @@ function buildTradeDateFilter(
   let sql = '';
   let idx = paramOffset;
   if (startDate) {
-    sql += ` AND t.created_at >= $${idx}::timestamptz`;
-    params.push(`${startDate}T00:00:00.000Z`);
+    sql += ` AND ${sqlTimestamptzOnOrAfterCalendarDay('t.created_at', `$${idx}`)}`;
+    params.push(startDate);
     idx += 1;
   }
   if (endDate) {
-    sql += ` AND t.created_at <= $${idx}::timestamptz`;
-    params.push(`${endDate}T23:59:59.999Z`);
+    sql += ` AND ${sqlTimestamptzBeforeNextCalendarDay('t.created_at', `$${idx}`)}`;
+    params.push(endDate);
     idx += 1;
   }
   return { sql, params, nextIndex: idx };

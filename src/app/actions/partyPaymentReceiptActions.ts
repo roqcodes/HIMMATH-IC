@@ -1,5 +1,6 @@
 'use server';
 
+import { after } from 'next/server';
 import { query, withTransaction } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { logger } from '@/lib/logger';
@@ -66,12 +67,11 @@ export async function postPartyPaymentReceiptAction(
       const id = await withTransaction(async client => {
         const tillIds = icBranchTillSourceIdsForLookup(icBranchId);
         const tillRes = await client.query(
-          `SELECT id, account_type, status, branch_id, source_type, source_id
+          `SELECT id
            FROM ic_fund_accounts
            WHERE branch_id = $1 AND source_type = 'ic_branch' AND source_id = ANY($2::text[])
            ORDER BY created_at ASC
-           LIMIT 1
-           FOR UPDATE`,
+           LIMIT 1`,
           [HQ_IC_FUNDS_BRANCH_ID, tillIds],
         );
         let tillId = tillRes.rows[0] ? String(tillRes.rows[0].id) : null;
@@ -123,15 +123,6 @@ export async function postPartyPaymentReceiptAction(
         const currencyError = validateVoucherCurrencyPolicy(debit, credit);
         if (currencyError) throw new Error(currencyError);
 
-        await client.query(
-          `INSERT INTO ic_fund_voucher_counters (branch_id, last_no) VALUES ($1, 0) ON CONFLICT (branch_id) DO NOTHING`,
-          [HQ_IC_FUNDS_BRANCH_ID],
-        );
-        const counter = await client.query(
-          `UPDATE ic_fund_voucher_counters SET last_no = last_no + 1 WHERE branch_id = $1 RETURNING last_no`,
-          [HQ_IC_FUNDS_BRANCH_ID],
-        );
-        const voucherNo = Number(counter.rows[0]?.last_no) || 1;
         const voucherId = `ICFV-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
         const voucherNotes = formatDealVoucherNotes(
           voucherId,
@@ -140,16 +131,23 @@ export async function postPartyPaymentReceiptAction(
         );
 
         await client.query(
-          `INSERT INTO ic_fund_vouchers (
+          `WITH ctr AS (
+             INSERT INTO ic_fund_voucher_counters (branch_id, last_no)
+             VALUES ($1, 1)
+             ON CONFLICT (branch_id) DO UPDATE SET last_no = ic_fund_voucher_counters.last_no + 1
+             RETURNING last_no
+           )
+           INSERT INTO ic_fund_vouchers (
              id, branch_id, voucher_no, voucher_type, voucher_date,
              debit_account_id, credit_account_id, amount, notes,
              created_by, created_by_name, created_by_user_id,
              reference_type, reference_id, manager_id, aed_agent_id
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'party_pr',$13,$14,$15)`,
+           )
+           SELECT $2, $1, ctr.last_no, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'party_pr', $2, $12, $13
+           FROM ctr`,
           [
-            voucherId,
             HQ_IC_FUNDS_BRANCH_ID,
-            voucherNo,
+            voucherId,
             voucherType,
             voucherDate,
             debitAccountId,
@@ -159,7 +157,6 @@ export async function postPartyPaymentReceiptAction(
             access.user.id ?? null,
             access.user.name ?? null,
             access.user.id ?? null,
-            voucherId,
             managerId,
             aedAgentId,
           ],
@@ -167,9 +164,11 @@ export async function postPartyPaymentReceiptAction(
         return voucherId;
       });
 
-      revalidatePath('/admin/payments');
-      revalidatePath('/admin/receipts');
-      revalidatePath('/admin/branches');
+      after(() => {
+        revalidatePath('/admin/payments');
+        revalidatePath('/admin/receipts');
+        revalidatePath('/admin/branches');
+      });
       return { success: true, data: { voucherId: id, book: 'AED' } };
     }
 
@@ -225,9 +224,11 @@ export async function postPartyPaymentReceiptAction(
       return voucherId;
     });
 
-    revalidatePath('/admin/payments');
-    revalidatePath('/admin/receipts');
-    revalidatePath('/admin/warehouse');
+    after(() => {
+      revalidatePath('/admin/payments');
+      revalidatePath('/admin/receipts');
+      revalidatePath('/admin/warehouse');
+    });
     return { success: true, data: { voucherId: id, book: 'INR' } };
   } catch (err) {
     logger.error({ err, input: parsed.data }, 'postPartyPaymentReceiptAction');

@@ -5,6 +5,7 @@ import Modal from '@/components/ui/Modal';
 import EntitySearchSelect from '@/components/ui/EntitySearchSelect';
 import { asicBtnOutline, asicBtnPrimary, asicInput } from '@/components/asic/ui';
 import { dbBulkImportICSalesAction } from '@/app/actions/icTransferActions';
+import { formatBranchDate } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { filterCounterpartiesForManagers, filterCounterpartiesForSales, filterWarehousesForAssignableUser } from '@/lib/icTransfer/branchPortalScope';
 import { buildCounterpartySearchOptions } from '@/lib/icTransfer/entitySearchOptions';
@@ -448,7 +449,7 @@ export default function BulkSalesImportModal({
                 {rows.map(row => (
                   <tr key={row.rowNumber}>
                     <td className="px-2 py-1.5 tabular-nums">{row.rowNumber}</td>
-                    <td className="px-2 py-1.5">{row.date ? new Date(row.date).toLocaleDateString() : '—'}</td>
+                    <td className="px-2 py-1.5">{row.date ? formatBranchDate(row.date) : '—'}</td>
                     <td className="px-2 py-1.5">{row.address || '—'}</td>
                     <td className="px-2 py-1.5">{row.customerName || '—'}</td>
                     <td className="px-2 py-1.5">{managerId ? `${managers.find(manager => manager.id === managerId)?.name ?? 'Selected manager'} (all)` : row.senderManagerName || row.sender || '—'}</td>

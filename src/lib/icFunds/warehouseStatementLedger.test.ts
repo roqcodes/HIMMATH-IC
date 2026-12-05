@@ -40,22 +40,40 @@ const sale: ICWarehousePLLine = {
   warehouseName: 'W1',
   customerName: 'Buyer',
   units: 1,
-  saleRate: 120,
-  revenue: 120,
-  avgPurchaseRate: 100,
-  cogs: 100,
-  grossProfit: 20,
+  saleRate: 36.5,
+  revenue: 3650,
+  avgPurchaseRate: 36,
+  cogs: 3600,
+  grossProfit: 50,
   marginPct: 16.67,
   settlementMode: 'cash',
 };
 
 describe('warehouse statement trading capital', () => {
-  it('AED closing is opening plus realized P&L, not minus full sales', () => {
-    const ledger = buildWarehouseAedLedger([sale], summary);
+  it('AED closing includes sale P&L on top of payable flow', () => {
+    const purchase: ICWarehousePLLine = {
+      lineKind: 'ic_purchase',
+      saleId: 'p1',
+      eventAtMs: 0,
+      saleDate: '2026-11-02',
+      warehouseId: 'w1',
+      warehouseName: 'W1',
+      customerName: 'Supplier',
+      units: 1,
+      saleRate: 36,
+      revenue: 0,
+      avgPurchaseRate: 0,
+      cogs: 3600,
+      grossProfit: 0,
+      marginPct: 0,
+      settlementMode: 'cash',
+    };
+    const ledger = buildWarehouseAedLedger([purchase, sale], summary);
+    assert.match(ledger.rows[1]?.narration ?? '', /@ AED 36\.50/);
     assert.equal(ledger.opening, 1000);
-    assert.equal(ledger.closing, 1020);
-    assert.equal(ledger.rows[0]?.profit, 20);
-    assert.equal(ledger.rows[0]?.balance, 1020);
+    assert.equal(ledger.closing, 1000);
+    assert.equal(ledger.rows[1]?.profit, 50);
+    assert.equal(ledger.rows[1]?.balance, 1000);
   });
 
   it('INR metal sale keeps P&L in closing', () => {

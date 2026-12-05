@@ -1,9 +1,15 @@
 /**
- * Branch business calendar — all date logic lives here.
+ * Company business calendar — all date logic lives here.
+ *
+ * Policy: the firm’s day is always Asia/Dubai (UAE, UTC+4, no DST).
+ * Browser locale, laptop TZ, and Postgres session TZ must not decide
+ * “today”, range presets, opening/closing, or purchase/sale day cuts.
+ * Instants stay timestamptz (UTC); calendar dates are Dubai YYYY-MM-DD.
+ * Do not call a public clock API — IANA + Intl + Postgres is the source.
  *
  * - Calendar date (`YYYY-MM-DD`): compare as strings; parse with `parseCalendarDate`.
- * - Instant (`Transaction.date`): convert with `toBusinessDate(instant, branchTz)`.
- * - In-app txn filtering: use `txnDay(t, branchTz)` (reads hydrated `businessDate`).
+ * - Instant: convert with `toBusinessDate(instant, DEFAULT_BRANCH_TIMEZONE)`.
+ * - In-app txn filtering: use `txnDay(t)` (reads hydrated `businessDate`).
  */
 
 export const CALENDAR_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -90,6 +96,7 @@ export function currentTimeHHMM(timeZone: string, now: Date = new Date()): strin
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(now);
   const hh = parts.find(p => p.type === 'hour')?.value ?? '12';
   const mm = parts.find(p => p.type === 'minute')?.value ?? '00';
@@ -116,11 +123,13 @@ export function composeBranchInstant(
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
+      hourCycle: 'h23',
     }).formatToParts(new Date(ts));
     const fy = Number(parts.find(p => p.type === 'year')?.value);
     const fm = Number(parts.find(p => p.type === 'month')?.value);
     const fd = Number(parts.find(p => p.type === 'day')?.value);
-    const fh = Number(parts.find(p => p.type === 'hour')?.value);
+    let fh = Number(parts.find(p => p.type === 'hour')?.value);
+    if (fh === 24) fh = 0;
     const fmin = Number(parts.find(p => p.type === 'minute')?.value);
     if (fy === y && fm === mo && fd === d && fh === hh && fmin === mm) {
       return new Date(ts).toISOString();
@@ -130,8 +139,11 @@ export function composeBranchInstant(
   return new Date(ts).toISOString();
 }
 
-/** Format instant for display in the branch business calendar (date + time). */
-export function formatBranchDateTime(isoOrDate: string | Date, timeZone: string): string {
+/** Format instant for display in the business calendar (date + time). */
+export function formatBranchDateTime(
+  isoOrDate: string | Date,
+  timeZone: string = DEFAULT_BRANCH_TIMEZONE,
+): string {
   const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString('en-GB', {
@@ -141,6 +153,36 @@ export function formatBranchDateTime(isoOrDate: string | Date, timeZone: string)
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+  });
+}
+
+/** Instant → calendar date for display (Dubai unless another IANA zone is passed). */
+export function formatBranchDate(
+  isoOrDate: string | Date,
+  timeZone: string = DEFAULT_BRANCH_TIMEZONE,
+): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-GB', {
+    timeZone: resolveBranchTimeZone(timeZone),
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+/** Instant → wall-clock time in the business calendar. */
+export function formatBranchTime(
+  isoOrDate: string | Date,
+  timeZone: string = DEFAULT_BRANCH_TIMEZONE,
+): string {
+  const d = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('en-GB', {
+    timeZone: resolveBranchTimeZone(timeZone),
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
   });
 }
 
@@ -189,6 +231,78 @@ export function addCalendarDays(dateStr: string, days: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
   return dt.toISOString().slice(0, 10);
+}
+
+/** First instant of a Dubai (or branch) calendar day, as UTC. */
+export function calendarDayStartUtc(
+  calendarDate: string,
+  timeZone: string = DEFAULT_BRANCH_TIMEZONE,
+): Date {
+  return new Date(composeBranchInstant(calendarDate, '00:00', timeZone));
+}
+
+/** First instant of the next calendar day (exclusive end bound). */
+export function calendarDayEndExclusiveUtc(
+  calendarDate: string,
+  timeZone: string = DEFAULT_BRANCH_TIMEZONE,
+): Date {
+  return calendarDayStartUtc(addCalendarDays(calendarDate, 1), timeZone);
+}
+
+/** Last millisecond still inside the calendar day. */
+export function calendarDayEndInclusiveUtc(
+  calendarDate: string,
+  timeZone: string = DEFAULT_BRANCH_TIMEZONE,
+): Date {
+  return new Date(calendarDayEndExclusiveUtc(calendarDate, timeZone).getTime() - 1);
+}
+
+/** Safe IANA name for interpolating into `AT TIME ZONE '…'` fragments. */
+export function sqlQuoteTimeZone(timeZone?: string | null): string {
+  return resolveBranchTimeZone(timeZone).replace(/'/g, "''");
+}
+
+function sqlDateParam(dateParam: string): string {
+  return dateParam.includes('::') ? dateParam : `${dateParam}::date`;
+}
+
+/** Sargable: `col >= dubai midnight of dateParam`. */
+export function sqlTimestamptzOnOrAfterCalendarDay(
+  column: string,
+  dateParam: string,
+  timeZone?: string | null,
+): string {
+  const tz = sqlQuoteTimeZone(timeZone);
+  return `${column} >= (${sqlDateParam(dateParam)} AT TIME ZONE '${tz}')`;
+}
+
+/** Sargable: `col < dubai midnight of the day after dateParam`. */
+export function sqlTimestamptzBeforeNextCalendarDay(
+  column: string,
+  dateParam: string,
+  timeZone?: string | null,
+): string {
+  const tz = sqlQuoteTimeZone(timeZone);
+  return `${column} < ((${sqlDateParam(dateParam)} + interval '1 day') AT TIME ZONE '${tz}')`;
+}
+
+/** Inclusive YYYY-MM-DD start/end on a timestamptz column, Dubai business days. */
+export function sqlTimestamptzInInclusiveCalendarRange(
+  column: string,
+  startParam: string,
+  endParam: string,
+  timeZone?: string | null,
+): string {
+  return `${sqlTimestamptzOnOrAfterCalendarDay(column, startParam, timeZone)} AND ${sqlTimestamptzBeforeNextCalendarDay(column, endParam, timeZone)}`;
+}
+
+/** Calendar date of a timestamptz in the business zone (non-sargable; prefer range bounds). */
+export function sqlCalendarDateFromTimestamptz(
+  column: string,
+  timeZone?: string | null,
+): string {
+  const tz = sqlQuoteTimeZone(timeZone);
+  return `(${column} AT TIME ZONE '${tz}')::date`;
 }
 
 export type BranchPresetRangeId =

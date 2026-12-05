@@ -1,6 +1,7 @@
 import React from 'react';
 import CurrencyAmount from '@/components/currency/CurrencyAmount';
 import type { CurrencyCode } from '@/lib/currency';
+import { DEFAULT_BRANCH_TIMEZONE } from '@/lib/businessTime';
 
 export type Currency = CurrencyCode;
 let globalCurrency: Currency = 'AED';
@@ -39,6 +40,7 @@ export function formatMoneyLabel(amount: number, currency?: Currency, showPlus =
 
 export function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString('en-AE', {
+    timeZone: DEFAULT_BRANCH_TIMEZONE,
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -47,6 +49,7 @@ export function formatDate(dateStr: string): string {
 
 export function formatDateTime(dateStr: string): string {
   return new Date(dateStr).toLocaleString('en-AE', {
+    timeZone: DEFAULT_BRANCH_TIMEZONE,
     day: '2-digit',
     month: 'short',
     year: 'numeric',

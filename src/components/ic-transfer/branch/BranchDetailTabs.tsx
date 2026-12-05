@@ -32,6 +32,7 @@ import BranchDetailDepositsPanel, {
 } from '@/components/ic-transfer/branch/BranchDetailDepositsPanel';
 import BranchDetailAllEntriesPanel from '@/components/ic-transfer/branch/BranchDetailAllEntriesPanel';
 import LocationPartyPrVouchersPanel from '@/components/ic-transfer/shared/LocationPartyPrVouchersPanel';
+import { formatBranchDate, formatBranchTime } from '@/lib/businessTime';
 import type { DateFilterRange } from '@/lib/dateFilterRange';
 import type { ICBranchDeposit, ICFundVoucher } from '@/types';
 
@@ -40,10 +41,10 @@ function DateCell({ iso }: { iso?: string }) {
   return (
     <div className="leading-tight">
       <div className="text-xs font-medium text-slate-800">
-        {new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+        {formatBranchDate(iso)}
       </div>
       <div className="text-[10px] text-slate-400">
-        {new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+        {formatBranchTime(iso)}
       </div>
     </div>
   );

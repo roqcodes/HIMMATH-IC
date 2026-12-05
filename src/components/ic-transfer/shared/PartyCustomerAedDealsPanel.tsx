@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { formatBranchDate } from '@/lib/businessTime';
 import { listCustomerAedDealsAction } from '@/app/actions/customerAedDealsActions';
 import { FmtLedgerAed } from '@/lib/icFunds/format';
 import { formatMetalGrams } from '@/lib/icTransfer/warehouseMatrixMetrics';
@@ -26,11 +27,7 @@ type Props = {
 
 function formatDealDate(iso: string): string {
   if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  return formatBranchDate(iso);
 }
 
 function DealRow({

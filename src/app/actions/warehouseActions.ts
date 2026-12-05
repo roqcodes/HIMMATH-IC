@@ -21,10 +21,15 @@ import {
 } from '@/lib/validations/icTransfer';
 import { z } from 'zod';
 import { SQL_EXCLUDE_BY_HAND_FROM_WAREHOUSE } from '@/lib/icTransfer/byHand';
+import {
+  DEFAULT_BRANCH_TIMEZONE,
+  sqlTimestamptzInInclusiveCalendarRange,
+  todayInTimeZone,
+} from '@/lib/businessTime';
 
-/** Returns today's ISO date string (YYYY-MM-DD) in UTC. */
+/** Returns today's ISO date string (YYYY-MM-DD) in Asia/Dubai. */
 function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+  return todayInTimeZone(DEFAULT_BRANCH_TIMEZONE);
 }
 
 /**
@@ -44,11 +49,6 @@ export async function fetchWarehouseOrders(
     const dateFrom = parsed.dateFrom ?? todayISO();
     const dateTo   = parsed.dateTo   ?? todayISO();
 
-    // dateTo is inclusive: advance by 1 day for < comparison
-    const dateToExclusive = new Date(dateTo);
-    dateToExclusive.setDate(dateToExclusive.getDate() + 1);
-    const dateToStr = dateToExclusive.toISOString().slice(0, 10);
-
     const result = await query(
       `
       SELECT
@@ -60,13 +60,12 @@ export async function fetchWarehouseOrders(
       LEFT JOIN ic_delivery_agents a ON s.delivery_agent_id = a.id
       WHERE s.warehouse_id = $1
         AND ${SQL_EXCLUDE_BY_HAND_FROM_WAREHOUSE}
-        AND s.created_at >= $2
-        AND s.created_at <  $3
+        AND ${sqlTimestamptzInInclusiveCalendarRange('s.created_at', '$2', '$3')}
       ORDER BY
         CASE s.priority WHEN 'High' THEN 0 WHEN 'Normal' THEN 1 WHEN 'Low' THEN 2 ELSE 1 END ASC,
         s.created_at DESC
       `,
-      [parsed.warehouseId, dateFrom, dateToStr],
+      [parsed.warehouseId, dateFrom, dateTo],
     );
     return { success: true, data: result.rows };
   } catch (error: unknown) {
@@ -663,10 +662,6 @@ export async function fetchDeliveryAgentOrders(
     const dateFrom = parsed.dateFrom ?? todayISO();
     const dateTo   = parsed.dateTo   ?? todayISO();
 
-    const dateToExclusive = new Date(dateTo);
-    dateToExclusive.setDate(dateToExclusive.getDate() + 1);
-    const dateToStr = dateToExclusive.toISOString().slice(0, 10);
-
     // 1. Find the agent
     const agentRes = await query(
       `SELECT id, warehouse_id FROM ic_delivery_agents WHERE email = $1 LIMIT 1`,
@@ -687,8 +682,7 @@ export async function fetchDeliveryAgentOrders(
         a.account_id      AS delivery_agent_account_id
       FROM ic_sales s
       LEFT JOIN ic_delivery_agents a ON s.delivery_agent_id = a.id
-      WHERE s.created_at >= $2
-        AND s.created_at <  $3
+      WHERE ${sqlTimestamptzInInclusiveCalendarRange('s.created_at', '$2', '$3')}
         AND ${SQL_EXCLUDE_BY_HAND_FROM_WAREHOUSE}
         AND (
           s.delivery_agent_id = $1
@@ -702,7 +696,7 @@ export async function fetchDeliveryAgentOrders(
         CASE s.priority WHEN 'High' THEN 0 WHEN 'Normal' THEN 1 WHEN 'Low' THEN 2 ELSE 1 END ASC,
         s.created_at DESC
       `,
-      [agentId, dateFrom, dateToStr, parsed.email, warehouseId],
+      [agentId, dateFrom, dateTo, parsed.email, warehouseId],
     );
     return { success: true, data: result.rows, agentId, warehouseId };
   } catch (error: unknown) {

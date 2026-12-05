@@ -10,6 +10,7 @@ import ThemeToggle from '@/components/ui/ThemeToggle';
 import { parseAsicPath } from '@/lib/asic/routing';
 import { adminShellHeader } from '@/components/layout/adminShell';
 import { iconBtn, uiShadowOverlay } from '@/lib/ui';
+import { formatBranchTime } from '@/lib/businessTime';
 import { getUserTopbarSubtitle } from '@/lib/userTopbarSubtitle';
 
 type SearchFieldProps = {
@@ -197,7 +198,7 @@ function TopbarActions({
               </div>
               <div className="flex justify-between">
                 <span>Last Login</span>
-                <span className="font-semibold">{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                <span className="font-semibold">{formatBranchTime(new Date())}</span>
               </div>
             </div>
             <div className="mt-2 border-t border-slate-100 pt-2">

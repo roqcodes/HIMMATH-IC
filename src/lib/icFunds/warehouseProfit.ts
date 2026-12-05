@@ -100,6 +100,7 @@ export type ICWarehousePLLine = {
   warehouseId: string;
   warehouseName: string;
   customerName: string;
+  managerName?: string;
   units: number;
   saleRate: number;
   revenue: number;

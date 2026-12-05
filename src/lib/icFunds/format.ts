@@ -1,4 +1,5 @@
 import { fmtLedgerAedPlain, fmtLedgerInrPlain } from '@/components/currency/CurrencyAmount';
+import { DEFAULT_BRANCH_TIMEZONE, todayInTimeZone, toBusinessDate } from '@/lib/businessTime';
 import { IC_FUNDS_BASE_CURRENCY } from '@/lib/icFunds/currencyPolicy';
 import { formatAmount } from '@/lib/icTransfer/rateCalculations';
 
@@ -72,17 +73,17 @@ export function fmtForeignAmount(n: number, currency: string): string {
 
 export function fmtICDate(iso: string): string {
   if (!iso) return '—';
-  const [y, m, d] = iso.slice(0, 10).split('-');
+  const raw = iso.trim();
+  const calendar = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+    ? raw
+    : toBusinessDate(raw, DEFAULT_BRANCH_TIMEZONE);
+  const [y, m, d] = calendar.split('-');
   if (!y || !m || !d) return iso;
   return `${d}-${m}-${y.slice(2)}`;
 }
 
 export function todayISODate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return todayInTimeZone(DEFAULT_BRANCH_TIMEZONE);
 }
 
 export function voucherUserLabel(voucher: {
@@ -101,6 +102,7 @@ export function fmtICTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString('en-GB', {
+    timeZone: DEFAULT_BRANCH_TIMEZONE,
     day: '2-digit',
     month: 'short',
     hour: '2-digit',

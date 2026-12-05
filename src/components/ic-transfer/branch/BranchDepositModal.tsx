@@ -5,6 +5,7 @@ import Modal from '@/components/ui/Modal';
 import { SmoothModeSwap } from '@/components/ui/SmoothHeight';
 import { asicInput } from '@/components/asic/ui';
 import ICTransferModalFormFooter from '@/components/ic-transfer/shared/ICTransferModalFormFooter';
+import { formatBranchDateTime } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { createBranchDepositAction } from '@/app/actions/branchDepositActions';
 import ManagerCustomerFields from '@/components/ic-transfer/shared/ManagerCustomerFields';
@@ -62,13 +63,7 @@ function DepositField({
 }
 
 function formatModalTimestamp(d: Date): string {
-  return d.toLocaleString(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatBranchDateTime(d);
 }
 
 export default function BranchDepositModal({

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { notFound, useRouter } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
 import WarehouseModal from '@/components/ic-transfer/settings/WarehouseModal';
@@ -31,6 +31,10 @@ import { asicBtnOutline } from '@/components/asic/ui';
 import PartyPaymentReceiptModal from '@/components/ic-transfer/shared/PartyPaymentReceiptModal';
 import { useWriteAccess } from '@/context/RbacWriteContext';
 import { formatStreetCityState } from '@/lib/geo/simpleAddress';
+import { buildWarehouseStatementData } from '@/lib/icFunds/warehouseStatementSource';
+import { issueReportDocumentNo } from '@/lib/icFunds/reportDocument';
+import { useConfirmDialog } from '@/hooks/useConfirmDialog';
+import WarehouseStatementExportButton from '@/components/ic-transfer/warehouse/WarehouseStatementExportButton';
 import { subtlePurchaseBtnClass, subtleSaleBtnClass } from './warehouseActionButtonStyles';
 
 interface Props {
@@ -44,7 +48,9 @@ export default function WarehouseDetailsClient({
   warehouseId,
   portalMode = 'admin',
 }: Props) {
-  const { icWarehouses, icRegions, icSales, icPurchases, icTransferSettings } = useApp();
+  const { icWarehouses, icRegions, icSales, icPurchases, icTransferSettings, icSuppliers, branches } =
+    useApp();
+  const { alert } = useConfirmDialog();
   const { canWrite, buttonProps: wp } = useWriteAccess();
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
@@ -183,6 +189,57 @@ export default function WarehouseDetailsClient({
     }
   }, [warehouse, isBranchDesk, branchSlug, portalMode, router]);
 
+  const exportBranchName = useMemo(() => {
+    if (portalMode === 'branch' && warehouse?.branchId) {
+      return branches.find(b => b.id === warehouse.branchId)?.name ?? branchSlug;
+    }
+    return 'HO';
+  }, [portalMode, warehouse?.branchId, branches, branchSlug]);
+
+  const prepareWarehouseStatement = useCallback(async () => {
+    if (!warehouse) return null;
+    const ledger = warehouseInrLedgers[warehouse.id];
+    if (inrLedgerStatus !== 'ready' || !ledger) {
+      await alert({
+        title: 'Statement not ready',
+        message: 'Wait for the INR ledger to finish loading, then try again.',
+        variant: 'info',
+      });
+      return null;
+    }
+    return buildWarehouseStatementData({
+      warehouse,
+      warehouses: icWarehouses,
+      purchases: icPurchases,
+      sales: icSales,
+      branches,
+      partyName: id => icSuppliers.find(s => s.id === id)?.name || '—',
+      range,
+      inrLedger: {
+        opening: ledger.opening,
+        periodDebit: ledger.periodDebit,
+        periodCredit: ledger.periodCredit,
+        closing: ledger.closing,
+      },
+      branchName: exportBranchName,
+      periodLabel: rangeLabel,
+      documentNo: issueReportDocumentNo('warehouse-pl'),
+    });
+  }, [
+    alert,
+    branches,
+    exportBranchName,
+    icPurchases,
+    icSales,
+    icSuppliers,
+    icWarehouses,
+    inrLedgerStatus,
+    range,
+    rangeLabel,
+    warehouse,
+    warehouseInrLedgers,
+  ]);
+
   const warehouseSubtitle = useMemo(() => {
     if (!warehouse) return undefined;
     const parts = [
@@ -252,6 +309,7 @@ export default function WarehouseDetailsClient({
             >
               Edit warehouse
             </button>
+            <WarehouseStatementExportButton prepareData={prepareWarehouseStatement} />
           </div>
         }
       />

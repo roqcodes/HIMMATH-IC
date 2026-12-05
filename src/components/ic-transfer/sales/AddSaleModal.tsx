@@ -15,6 +15,7 @@ import {
 } from '@/lib/icTransfer/branchPortalScope';
 import { asicInput } from '@/components/asic/ui';
 import ICTransferModalFormFooter from '@/components/ic-transfer/shared/ICTransferModalFormFooter';
+import { formatBranchDateTime } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { ICSale, type ICWarehouse } from '@/types';
 import TransactionTypeSelector from '../shared/TransactionTypeSelector';
@@ -142,13 +143,7 @@ const metalAmountRows = 'flex flex-col gap-2';
 const metalAmountPairRow = 'grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2';
 
 function formatModalTimestamp(d: Date): string {
-  return d.toLocaleString(undefined, {
-    month: 'numeric',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatBranchDateTime(d);
 }
 
 function LotSelectLoading() {

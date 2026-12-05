@@ -51,6 +51,7 @@ export function icWarehouseDealTableColumns(includeType: boolean): ICTransferTab
     { id: 'Date', label: 'Date', align: 'left' },
     ...(includeType ? [{ id: 'Type', label: 'Type', align: 'left' as const }] : []),
     { id: 'Party', label: 'Party', align: 'left' },
+    { id: 'Manager', label: 'Manager', align: 'left' },
     { id: 'Settlement', label: 'Settlement', align: 'left' },
     { id: 'Units', label: 'Units', align: 'right' },
   ];

@@ -11,6 +11,7 @@ import { FmtLedgerAmount } from '@/lib/icFunds/format';
 import { HQ_IC_FUNDS_BRANCH_SLUG } from '@/lib/icFunds/hqBranch';
 import type { DateFilterRange } from '@/lib/dateFilterRange';
 import type { ICFundVoucher } from '@/types';
+import { formatBranchDate, formatBranchTime } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 
 type Props = {
@@ -25,15 +26,15 @@ type Props = {
 
 function DateCell({ iso }: { iso?: string }) {
   if (!iso) return <span className="text-slate-400">—</span>;
-  const src = iso.includes('T') ? iso : `${iso}T12:00:00`;
+  const src = iso.includes('T') ? iso : `${iso}T12:00:00Z`;
   return (
     <div className="leading-tight">
       <div className="text-xs font-medium text-slate-800">
-        {new Date(src).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+        {formatBranchDate(src)}
       </div>
       {iso.includes('T') ? (
         <div className="text-[10px] text-slate-400">
-          {new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+          {formatBranchTime(iso)}
         </div>
       ) : null}
     </div>

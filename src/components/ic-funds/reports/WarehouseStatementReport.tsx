@@ -87,51 +87,76 @@ export default function WarehouseStatementReport({
       </section>
 
       <section className={`${icfCard} overflow-hidden`} aria-label="Period activity and result">
-        <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 dark:divide-slate-800 sm:grid-cols-3 lg:grid-cols-6">
-          <WarehouseKpiCell
-            label="IC Purchases"
-            value={<FmtLedgerInr amount={periodIcPurchaseInr} />}
-            tone="red"
-            count={cashLines.filter(l => l.lineKind !== 'sale').length || undefined}
-          />
-          <WarehouseKpiCell
-            label="IC Sales"
-            value={<FmtLedgerInr amount={periodIcSaleInr} />}
-            tone="emerald"
-            count={cashLines.filter(l => l.lineKind === 'sale').length || undefined}
-            sub={<FmtLedgerAmount amount={report.totals.revenue} book="AED" />}
-          />
-          <WarehouseKpiCell label="IC Stock" value={<FmtLedgerInr amount={icClosingInr} />} />
-          <WarehouseKpiCell
-            label="Metal Purchases"
-            value={<FmtLedgerInr amount={periodMetalPurchaseInr} />}
-            tone="red"
-            count={metalLines.filter(l => l.lineKind !== 'sale').length || undefined}
-          />
-          <WarehouseKpiCell
-            label="Metal Sales"
-            value={<FmtLedgerInr amount={periodMetalSaleInr} />}
-            tone="emerald"
-            count={metalLines.filter(l => l.lineKind === 'sale').length || undefined}
-          />
-          <WarehouseKpiCell label="Metal Stock" value={formatMetalGrams(summary?.closingMetalG ?? 0)} tone="amber" />
+        <div className="grid grid-cols-1 gap-4 border-b border-slate-100 p-3 dark:border-slate-800 lg:grid-cols-2 lg:gap-6">
+          <div
+            className="grid grid-cols-2 divide-x divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-100 dark:divide-slate-800 dark:border-slate-800 sm:grid-cols-3"
+            aria-label="IC activity"
+          >
+            <WarehouseKpiCell
+              label="IC Purchases"
+              value={<FmtLedgerInr amount={periodIcPurchaseInr} />}
+              tone="red"
+              count={cashLines.filter(l => l.lineKind !== 'sale').length || undefined}
+            />
+            <WarehouseKpiCell
+              label="IC Sales"
+              value={<FmtLedgerInr amount={periodIcSaleInr} />}
+              tone="emerald"
+              count={cashLines.filter(l => l.lineKind === 'sale').length || undefined}
+              sub={<FmtLedgerAmount amount={report.totals.revenue} book="AED" />}
+            />
+            <WarehouseKpiCell
+              label="IC Stock"
+              value={<FmtLedgerInr amount={icClosingInr} />}
+              className="col-span-2 sm:col-span-1"
+            />
+          </div>
+          <div
+            className="grid grid-cols-2 divide-x divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-100 dark:divide-slate-800 dark:border-slate-800 sm:grid-cols-3"
+            aria-label="Metal activity"
+          >
+            <WarehouseKpiCell
+              label="Metal Purchases"
+              value={<FmtLedgerInr amount={periodMetalPurchaseInr} />}
+              tone="red"
+              count={metalLines.filter(l => l.lineKind !== 'sale').length || undefined}
+            />
+            <WarehouseKpiCell
+              label="Metal Sales"
+              value={<FmtLedgerInr amount={periodMetalSaleInr} />}
+              tone="emerald"
+              count={metalLines.filter(l => l.lineKind === 'sale').length || undefined}
+            />
+            <WarehouseKpiCell
+              label="Metal Stock"
+              value={formatMetalGrams(summary?.closingMetalG ?? 0)}
+              tone="amber"
+              className="col-span-2 sm:col-span-1"
+            />
+          </div>
         </div>
-        <div className="grid grid-cols-2 divide-x divide-slate-100 bg-slate-50/50 dark:divide-slate-800 dark:bg-slate-900/20 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 bg-slate-50/50 p-3 dark:bg-slate-900/20 lg:grid-cols-2 lg:gap-6">
           <WarehouseKpiCell
             label="IC P&L"
             value={<FmtLedgerAmount amount={report.totals.grossProfit} book="AED" />}
             tone={report.totals.grossProfit >= 0 ? 'emerald' : 'red'}
+            className="overflow-hidden rounded-lg border border-slate-100 bg-white dark:border-slate-800 dark:bg-slate-950/40"
           />
-          <WarehouseKpiCell
-            label="Metal P&L (INR)"
-            value={<FmtLedgerInr amount={summary?.metalProfitInr ?? 0} />}
-            tone={(summary?.metalProfitInr ?? 0) >= 0 ? 'emerald' : 'red'}
-          />
-          <WarehouseKpiCell
-            label="AED FX profit"
-            value={<FmtLedgerAmount amount={summary?.metalProfitAed ?? 0} book="AED" />}
-            tone={(summary?.metalProfitAed ?? 0) >= 0 ? 'emerald' : 'red'}
-          />
+          <div
+            className="grid grid-cols-2 divide-x divide-slate-100 overflow-hidden rounded-lg border border-slate-100 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950/40"
+            aria-label="Metal result"
+          >
+            <WarehouseKpiCell
+              label="Metal P&L (INR)"
+              value={<FmtLedgerInr amount={summary?.metalProfitInr ?? 0} />}
+              tone={(summary?.metalProfitInr ?? 0) >= 0 ? 'emerald' : 'red'}
+            />
+            <WarehouseKpiCell
+              label="AED FX profit"
+              value={<FmtLedgerAmount amount={summary?.metalProfitAed ?? 0} book="AED" />}
+              tone={(summary?.metalProfitAed ?? 0) >= 0 ? 'emerald' : 'red'}
+            />
+          </div>
         </div>
       </section>
 

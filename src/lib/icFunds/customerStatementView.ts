@@ -1,3 +1,4 @@
+import { DEFAULT_BRANCH_TIMEZONE, formatBranchDate, todayInTimeZone } from '@/lib/businessTime';
 import { IC_FUNDS_BASE_CURRENCY } from '@/lib/icFunds/currencyPolicy';
 import { formatAmount } from '@/lib/icTransfer/rateCalculations';
 
@@ -128,7 +129,7 @@ export function formatStatementAmount(amount: number, currency: string): string 
 
 export function statementCsvFilename(customerName: string, currency: string): string {
   const safe = customerName.replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '_') || 'customer';
-  const date = new Date().toISOString().slice(0, 10);
+  const date = todayInTimeZone(DEFAULT_BRANCH_TIMEZONE);
   return `${safe}_statement_${currency}_${date}.csv`;
 }
 
@@ -240,7 +241,7 @@ export function printCustomerStatementPdf(
   const safeName = escapeHtml(customerName);
   const safeBranch = branchName ? escapeHtml(branchName) : '';
   const safeCurrency = escapeHtml(view.currency);
-  const statementDate = escapeHtml(new Date().toLocaleDateString());
+  const statementDate = escapeHtml(formatBranchDate(new Date()));
 
   const html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"/><title>Statement — ${safeName}</title>

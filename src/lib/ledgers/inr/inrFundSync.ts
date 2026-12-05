@@ -12,6 +12,17 @@ type DbClient = {
 
 const SYNC_ACTOR = 'INR ledger sync';
 const INR_PER_IC_UNIT = 100_000;
+const inrSystemAccountCache = new Map<string, string>();
+
+let allocationMod: typeof import('@/lib/capital/allocation') | null = null;
+async function capitalAllocation() {
+  if (!allocationMod) allocationMod = await import('@/lib/capital/allocation');
+  return allocationMod;
+}
+
+function accountIsWarehouseSource(rows: { source_type?: unknown }[]): boolean {
+  return rows.some(r => String(r.source_type || '') === 'ic_warehouse');
+}
 
 /** Keep the warehouse's display/cache balance derived from its INR ledger. */
 export async function syncWarehouseCurrentStockFromInrAccounts(
@@ -36,19 +47,6 @@ export async function syncWarehouseCurrentStockFromInrAccounts(
        AND a.source_id = w.id::text`,
     [ids, INR_PER_IC_UNIT],
   );
-}
-
-async function lockInrAccounts(client: DbClient, accountIds: string[], branchId: string) {
-  const ids = sortedIds(accountIds);
-  if (ids.length === 0) return [];
-  const accounts = await client.query(
-    `SELECT id, account_type, status FROM inr_fund_accounts
-     WHERE id = ANY($1::varchar[]) AND branch_id = $2
-     ORDER BY id
-     FOR UPDATE`,
-    [ids, branchId],
-  );
-  return accounts.rows;
 }
 
 async function insertInrIgnoringUnique(
@@ -85,6 +83,10 @@ export async function ensureInrSystemAccount(
   accountType: 'bank' | 'personal' | 'income' | 'profit' | 'expense' | 'inventory' | 'd_expense' | 'capital',
   sourceId: string,
 ): Promise<string> {
+  const cacheKey = `${branchId}:${sourceId}`;
+  const cached = inrSystemAccountCache.get(cacheKey);
+  if (cached) return cached;
+
   const existing = await client.query(
     `SELECT id, name, account_type FROM inr_fund_accounts
      WHERE branch_id = $1 AND source_id = $2
@@ -99,6 +101,7 @@ export async function ensureInrSystemAccount(
         [name, accountType, id],
       );
     }
+    inrSystemAccountCache.set(cacheKey, id);
     return id;
   }
 
@@ -111,7 +114,10 @@ export async function ensureInrSystemAccount(
      ) VALUES ($1,$2,$3,$4,0,'','system',$5)`,
     [id, branchId, name, accountType, sourceId],
   );
-  if (inserted) return id;
+  if (inserted) {
+    inrSystemAccountCache.set(cacheKey, id);
+    return id;
+  }
 
   const again = await client.query(
     `SELECT id FROM inr_fund_accounts
@@ -119,7 +125,11 @@ export async function ensureInrSystemAccount(
      LIMIT 1`,
     [branchId, sourceId],
   );
-  if (again.rows.length > 0) return String(again.rows[0].id);
+  if (again.rows.length > 0) {
+    const found = String(again.rows[0].id);
+    inrSystemAccountCache.set(cacheKey, found);
+    return found;
+  }
   logger.error({ branchId, sourceId, name }, 'INR system account insert raced and could not be found');
   throw new Error('Could not create INR system account');
 }
@@ -136,18 +146,17 @@ export async function applyInrAccountOpening(
   );
   if (current.rows.length === 0) return;
   const prev = roundLedgerAmount(Number(current.rows[0].opening_balance) || 0);
-  if (prev !== next) {
-    const used = await client.query(
-      `SELECT 1 FROM inr_fund_vouchers
-       WHERE debit_account_id = $1 OR credit_account_id = $1
-       LIMIT 1`,
-      [accountId],
-    );
-    if (used.rows.length > 0) {
-      throw new Error('Opening balance is locked after entries exist. Post a journal adjustment instead.');
-    }
-    await client.query(`UPDATE inr_fund_accounts SET opening_balance = $2 WHERE id = $1`, [accountId, next]);
+  if (prev === next) return;
+  const used = await client.query(
+    `SELECT 1 FROM inr_fund_vouchers
+     WHERE debit_account_id = $1 OR credit_account_id = $1
+     LIMIT 1`,
+    [accountId],
+  );
+  if (used.rows.length > 0) {
+    throw new Error('Opening balance is locked after entries exist. Post a journal adjustment instead.');
   }
+  await client.query(`UPDATE inr_fund_accounts SET opening_balance = $2 WHERE id = $1`, [accountId, next]);
 
   const branchRes = await client.query(
     `SELECT branch_id FROM inr_fund_accounts WHERE id = $1 LIMIT 1`,
@@ -327,36 +336,30 @@ export async function voidInrMetalDealVouchers(
   dealId: string,
   referenceTypes: readonly string[],
 ): Promise<void> {
-  const { voidCapitalAllocationsForVoucher } = await import('@/lib/capital/allocation');
-  const existing = await client.query(
-    `SELECT id FROM inr_fund_vouchers
-     WHERE branch_id = $1 AND status = 'active'
-       AND (
-         (reference_type = ANY($2::text[]) AND reference_id = $3)
-         OR reference_id LIKE $4
-       )`,
-    [branchId, referenceTypes, dealId, `${dealId}#%`],
-  );
-  for (const row of existing.rows) {
-    await voidCapitalAllocationsForVoucher(client, String(row.id), 'INR');
-  }
-  const accounts = await client.query(
-    `SELECT DISTINCT account_id FROM (
-       SELECT debit_account_id AS account_id FROM inr_fund_vouchers WHERE branch_id=$1 AND status='active' AND ((reference_type=ANY($2::text[]) AND reference_id=$3) OR reference_id LIKE $4)
-       UNION SELECT credit_account_id FROM inr_fund_vouchers WHERE branch_id=$1 AND status='active' AND ((reference_type=ANY($2::text[]) AND reference_id=$3) OR reference_id LIKE $4)
-     ) q`, [branchId, referenceTypes, dealId, `${dealId}#%`],
-  );
-  await client.query(
+  const { voidCapitalAllocationsForVouchers } = await capitalAllocation();
+  const updated = await client.query(
     `UPDATE inr_fund_vouchers
      SET status = 'void', voided_at = CURRENT_TIMESTAMP
      WHERE branch_id = $1 AND status = 'active'
        AND (
          (reference_type = ANY($2::text[]) AND reference_id = $3)
          OR reference_id LIKE $4
-       )`,
+       )
+     RETURNING id, debit_account_id, credit_account_id`,
     [branchId, referenceTypes, dealId, `${dealId}#%`],
   );
-  await syncWarehouseCurrentStockFromInrAccounts(client, accounts.rows.map((r) => String(r.account_id)));
+  if (updated.rows.length === 0) return;
+  await voidCapitalAllocationsForVouchers(
+    client,
+    updated.rows.map(row => String(row.id)),
+    'INR',
+  );
+  const accountIds = [
+    ...new Set(
+      updated.rows.flatMap(row => [String(row.debit_account_id), String(row.credit_account_id)]),
+    ),
+  ];
+  await syncWarehouseCurrentStockFromInrAccounts(client, accountIds);
 }
 
 export async function voidInrVoucherByReference(
@@ -365,28 +368,26 @@ export async function voidInrVoucherByReference(
   referenceType: string,
   referenceId: string,
 ): Promise<void> {
-  const { voidCapitalAllocationsForVoucher } = await import('@/lib/capital/allocation');
-  const existing = await client.query(
-    `SELECT id FROM inr_fund_vouchers
-     WHERE branch_id = $1 AND reference_type = $2 AND reference_id = $3 AND status = 'active'`,
-    [branchId, referenceType, referenceId],
-  );
-  for (const row of existing.rows) {
-    await voidCapitalAllocationsForVoucher(client, String(row.id), 'INR');
-  }
-  const accounts = await client.query(
-    `SELECT DISTINCT account_id FROM (
-       SELECT debit_account_id AS account_id FROM inr_fund_vouchers WHERE branch_id=$1 AND reference_type=$2 AND reference_id=$3 AND status='active'
-       UNION SELECT credit_account_id FROM inr_fund_vouchers WHERE branch_id=$1 AND reference_type=$2 AND reference_id=$3 AND status='active'
-     ) q`, [branchId, referenceType, referenceId],
-  );
-  await client.query(
+  const { voidCapitalAllocationsForVouchers } = await capitalAllocation();
+  const updated = await client.query(
     `UPDATE inr_fund_vouchers
      SET status = 'void', voided_at = CURRENT_TIMESTAMP
-     WHERE branch_id = $1 AND reference_type = $2 AND reference_id = $3 AND status = 'active'`,
+     WHERE branch_id = $1 AND reference_type = $2 AND reference_id = $3 AND status = 'active'
+     RETURNING id, debit_account_id, credit_account_id`,
     [branchId, referenceType, referenceId],
   );
-  await syncWarehouseCurrentStockFromInrAccounts(client, accounts.rows.map((r) => String(r.account_id)));
+  if (updated.rows.length === 0) return;
+  await voidCapitalAllocationsForVouchers(
+    client,
+    updated.rows.map(row => String(row.id)),
+    'INR',
+  );
+  const accountIds = [
+    ...new Set(
+      updated.rows.flatMap(row => [String(row.debit_account_id), String(row.credit_account_id)]),
+    ),
+  ];
+  await syncWarehouseCurrentStockFromInrAccounts(client, accountIds);
 }
 
 export async function ensureInrCashTill(client: DbClient, branchId: string): Promise<string> {
@@ -410,6 +411,8 @@ export async function postInrVoucherInTx(
     aedAgentId?: string | null;
     /** When false, allow multiple active journals with the same reference (metal split legs). Default true. */
     dedupeReference?: boolean;
+    /** Skip warehouse stock rebuild; caller flushes once after a batch of journals. */
+    skipStockSync?: boolean;
   },
 ): Promise<string | null> {
   const amount = roundLedgerAmount(Number(params.amount));
@@ -429,12 +432,14 @@ export async function postInrVoucherInTx(
     }
   }
 
-  const accounts = await lockInrAccounts(
-    client,
-    [params.debitAccountId, params.creditAccountId],
-    params.branchId,
+  const accounts = await client.query(
+    `SELECT id, account_type, status, source_type FROM inr_fund_accounts
+     WHERE id = ANY($1::varchar[]) AND branch_id = $2
+     ORDER BY id
+     FOR UPDATE`,
+    [sortedIds([params.debitAccountId, params.creditAccountId]), params.branchId],
   );
-  if (accounts.length !== 2) throw new Error('INR ledger accounts not found');
+  if (accounts.rows.length !== 2) throw new Error('INR ledger accounts not found');
 
   const id = `INFV-${crypto.randomUUID().slice(0, 10).toUpperCase()}`;
 
@@ -471,7 +476,9 @@ export async function postInrVoucherInTx(
         params.aedAgentId?.trim() || null,  // $13
       ],
     );
-    await syncWarehouseCurrentStockFromInrAccounts(client, [params.debitAccountId, params.creditAccountId]);
+    if (!params.skipStockSync && accountIsWarehouseSource(accounts.rows)) {
+      await syncWarehouseCurrentStockFromInrAccounts(client, [params.debitAccountId, params.creditAccountId]);
+    }
     return id;
   } catch (err) {
     const code = (err as { code?: string }).code;
@@ -499,6 +506,7 @@ export async function postInrJournalInTx(
     referenceType: string;
     referenceId: string;
     dedupeReference?: boolean;
+    skipStockSync?: boolean;
   },
 ): Promise<string | null> {
   return postInrVoucherInTx(client, {

@@ -14,6 +14,7 @@ import {
   getInrFundStatementAction,
   getICSettlementTradeReportAction,
   getICWarehousePLReportAction,
+  getWarehouseInrLedgerKpisAction,
   listICFundAccountsLiteAction,
   resolveInrFundAccountIdForIcFundAccountAction,
 } from '@/app/actions/icFundsActions';
@@ -32,6 +33,8 @@ import {
   exportWarehouseStatementXlsx,
   openWarehouseStatementPreview,
 } from '@/lib/icFunds/warehouseStatementExport';
+import { buildWarehouseStatementData } from '@/lib/icFunds/warehouseStatementSource';
+import { HQ_IC_FUNDS_BRANCH_ID } from '@/lib/icFunds/hqBranch';
 import { reportCatalogTitle } from '@/lib/icFunds/reportCatalog';
 import { issueReportDocumentNo, reportFileName } from '@/lib/icFunds/reportDocument';
 import { formatTallyVoucherNo } from '@/lib/icFunds/tallyLedgerPdf';
@@ -782,6 +785,7 @@ export default function BooksScreen({
           'Date',
           'Reference',
           'Party',
+          'Manager',
           'Activity',
           'Units',
           'Revenue',
@@ -794,6 +798,7 @@ export default function BooksScreen({
             l.saleDate,
             l.referenceId || l.saleId,
             l.customerName,
+            l.managerName?.trim() || '—',
             l.lineKind === 'sale' ? 'Sale' : 'Purchase',
             l.units,
             l.revenue,
@@ -958,6 +963,75 @@ export default function BooksScreen({
     statementBook,
   ]);
 
+  /**
+   * Builds the warehouse statement from the same engines as the warehouse details page
+   * (KPI grid, AED/INR books, deal tables) so exports match the app exactly.
+   */
+  const prepareWarehouseStatementData = useCallback(async () => {
+    const warehouse = icWarehouses.find(w => w.id === reportFilters.warehouseId);
+    if (!warehouse) {
+      await alert({ title: 'Select a warehouse', message: 'Choose a warehouse first.', variant: 'info' });
+      return null;
+    }
+    const range = {
+      startDate: (bundle?.startDate ?? startDate) || null,
+      endDate: (bundle?.endDate ?? endDate) || null,
+    };
+    const ledgerBranchId =
+      portal === 'branch' && warehouse.branchId ? warehouse.branchId : HQ_IC_FUNDS_BRANCH_ID;
+    const result = await getWarehouseInrLedgerKpisAction({
+      branchId: ledgerBranchId,
+      warehouseIds: [warehouse.id],
+      startDate: range.startDate ?? undefined,
+      endDate: range.endDate ?? undefined,
+    });
+    if (!result.success) {
+      await alert({
+        title: 'Could not build warehouse statement',
+        message: result.error || 'INR ledger could not be loaded.',
+        variant: 'danger',
+      });
+      return null;
+    }
+    const inrLedger = result.data.ledgers[warehouse.id];
+    if (!inrLedger) {
+      await alert({
+        title: 'Could not build warehouse statement',
+        message: 'INR ledger is not available for this warehouse.',
+        variant: 'danger',
+      });
+      return null;
+    }
+    return buildWarehouseStatementData({
+      warehouse,
+      warehouses: icWarehouses,
+      purchases: icPurchases,
+      sales: icSales,
+      branches,
+      partyName: id => icSuppliers.find(s => s.id === id)?.name || '—',
+      range,
+      inrLedger,
+      branchName: branch?.name ?? 'HO',
+      periodLabel,
+      documentNo: issueReportDocumentNo('warehouse-pl'),
+    });
+  }, [
+    alert,
+    branch?.name,
+    branches,
+    bundle?.endDate,
+    bundle?.startDate,
+    endDate,
+    icPurchases,
+    icSales,
+    icSuppliers,
+    icWarehouses,
+    periodLabel,
+    portal,
+    reportFilters.warehouseId,
+    startDate,
+  ]);
+
   const handleView = useCallback(async () => {
     if (reportView === 'statement') {
       if (statementMode === 'manager') {
@@ -997,22 +1071,8 @@ export default function BooksScreen({
         });
         return;
       }
-      if (!warehousePl) {
-        await alert({
-          title: 'No warehouse statement',
-          message: 'Warehouse statement has not loaded yet.',
-          variant: 'info',
-        });
-        return;
-      }
-      openWarehouseStatementPreview({
-        branchName: branch?.name ?? 'HO',
-        periodLabel,
-        warehouseName: selectedWarehouseName,
-        warehouses: warehouseExportSummaries,
-        lines: warehouseExportLines,
-        documentNo: issueReportDocumentNo('warehouse-pl'),
-      });
+      const statementData = await prepareWarehouseStatementData();
+      if (statementData) openWarehouseStatementPreview(statementData);
       return;
     }
     openReportPreviewNewTab('icf-report-print', {
@@ -1077,22 +1137,8 @@ export default function BooksScreen({
         });
         return;
       }
-      if (!warehousePl) {
-        await alert({
-          title: 'No warehouse statement',
-          message: 'Warehouse statement has not loaded yet.',
-          variant: 'info',
-        });
-        return;
-      }
-      exportWarehouseStatementPdf({
-        branchName: branch?.name ?? 'HO',
-        periodLabel,
-        warehouseName: selectedWarehouseName,
-        warehouses: warehouseExportSummaries,
-        lines: warehouseExportLines,
-        documentNo: issueReportDocumentNo('warehouse-pl'),
-      });
+      const statementData = await prepareWarehouseStatementData();
+      if (statementData) exportWarehouseStatementPdf(statementData);
       return;
     }
     exportReportPdfFromElement('icf-report-print', {
@@ -1127,23 +1173,9 @@ export default function BooksScreen({
       });
       return;
     }
-    if (!warehousePl) {
-      await alert({
-        title: 'No warehouse statement',
-        message: 'Warehouse statement has not loaded yet.',
-        variant: 'info',
-      });
-      return;
-    }
-    await exportWarehouseStatementXlsx({
-      branchName: branch?.name ?? 'HO',
-      periodLabel,
-      warehouseName: selectedWarehouseName,
-      warehouses: warehouseExportSummaries,
-      lines: warehouseExportLines,
-      documentNo: issueReportDocumentNo('warehouse-pl'),
-    });
-  }, [alert, branch?.name, periodLabel, reportFilters.warehouseId, selectedWarehouseName, warehouseExportLines, warehouseExportSummaries, warehousePl]);
+    const statementData = await prepareWarehouseStatementData();
+    if (statementData) await exportWarehouseStatementXlsx(statementData);
+  }, [alert, prepareWarehouseStatementData, reportFilters.warehouseId]);
 
   const headerToolbar = useMemo(
     () => (

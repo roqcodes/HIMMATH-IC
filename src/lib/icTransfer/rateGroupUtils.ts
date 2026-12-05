@@ -1,15 +1,11 @@
+import { DEFAULT_BRANCH_TIMEZONE, formatBranchDateTime, toBusinessDate, todayInTimeZone } from '@/lib/businessTime';
 import type { ICRateGroup } from '@/types';
 
 export function isRateGroupUpdatedToday(updatedAt?: string | null): boolean {
   if (!updatedAt) return false;
   const date = new Date(updatedAt);
   if (Number.isNaN(date.getTime())) return false;
-  const now = new Date();
-  return (
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()
-  );
+  return toBusinessDate(date, DEFAULT_BRANCH_TIMEZONE) === todayInTimeZone(DEFAULT_BRANCH_TIMEZONE);
 }
 
 export function sortRateGroupsForTable(groups: ICRateGroup[]): ICRateGroup[] {
@@ -32,11 +28,5 @@ export function formatRateGroupUpdatedAt(updatedAt?: string | null): string {
   if (!updatedAt) return 'Never';
   const date = new Date(updatedAt);
   if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString(undefined, {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatBranchDateTime(date);
 }

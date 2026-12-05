@@ -6,17 +6,18 @@ import {
   writeDateFilterSession,
   type DateFilterSessionState,
 } from '@/lib/dateFilterSession';
-import { todayISO } from '@/lib/dateFilterPresets';
+import { useBusinessToday } from '@/hooks/useBusinessToday';
 
 type Options = {
-  /** Anchor "today" as YYYY-MM-DD (branch timezone for IC Funds). */
+  /** Anchor "today" as YYYY-MM-DD (defaults to live Dubai today). */
   today?: string;
   /** Used only when no session value exists yet. */
   defaultFilter?: string;
 };
 
 export function useDateFilterState(options: Options = {}) {
-  const today = options.today ?? todayISO();
+  const dubaiToday = useBusinessToday();
+  const today = options.today ?? dubaiToday;
   const defaultFilter = options.defaultFilter ?? 'today';
 
   const [state, setState] = useState<DateFilterSessionState>(() =>

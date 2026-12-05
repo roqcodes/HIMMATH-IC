@@ -25,17 +25,18 @@ export default function WarehouseStatementLedgerTable({
 
   return (
     <div className="overflow-x-auto px-3 py-3" id="icf-warehouse-statement-ledger">
-      <table className="w-full min-w-[920px] border-collapse text-left">
+      <table className="w-full min-w-[1000px] border-collapse text-left">
         <colgroup>
-          <col className="w-[10%]" />
-          <col className="w-[10%]" />
-          <col className="w-[14%]" />
-          <col className="w-[22%]" />
-          <col className="w-[9%]" />
-          <col className="w-[10%]" />
-          <col className="w-[10%]" />
           <col className="w-[9%]" />
           <col className="w-[9%]" />
+          <col className="w-[12%]" />
+          <col className="w-[11%]" />
+          <col className="w-[20%]" />
+          <col className="w-[8%]" />
+          <col className="w-[9%]" />
+          <col className="w-[9%]" />
+          <col className="w-[8%]" />
+          <col className="w-[8%]" />
         </colgroup>
         <thead>
           <tr className="bg-slate-50 dark:bg-[var(--theme-surface-muted)]">
@@ -47,6 +48,9 @@ export default function WarehouseStatementLedgerTable({
             </th>
             <th rowSpan={2} className={cell('text-center text-[11px] font-semibold uppercase tracking-wide')}>
               Party
+            </th>
+            <th rowSpan={2} className={cell('text-center text-[11px] font-semibold uppercase tracking-wide')}>
+              Manager
             </th>
             <th rowSpan={2} className={cell('text-center text-[11px] font-semibold uppercase tracking-wide')}>
               Narration
@@ -65,7 +69,7 @@ export default function WarehouseStatementLedgerTable({
             <th className={cell('text-center text-[11px] font-semibold')}>Balance</th>
           </tr>
           <tr>
-            <td colSpan={8} className={cell('text-right font-semibold')}>
+            <td colSpan={9} className={cell('text-right font-semibold')}>
               Balance B/F
             </td>
             <td className={cell('text-right font-semibold tabular-nums')}>{formatTallyBalance(opening)}</td>
@@ -74,7 +78,7 @@ export default function WarehouseStatementLedgerTable({
         <tbody>
           {rows.length === 0 ? (
             <tr>
-              <td colSpan={9} className={cell('py-8 text-center text-slate-500')}>
+              <td colSpan={10} className={cell('py-8 text-center text-slate-500')}>
                 No movement in this period.
               </td>
             </tr>
@@ -85,6 +89,9 @@ export default function WarehouseStatementLedgerTable({
                 <td className={cell('text-center tabular-nums')}>{formatVocDate(row.date) || fmtICDate(row.date)}</td>
                 <td className={cell('font-medium text-slate-900')} title={row.party}>
                   {row.party}
+                </td>
+                <td className={cell('text-slate-700')} title={row.manager}>
+                  {row.manager}
                 </td>
                 <td className={cell('text-slate-600')} title={row.narration}>
                   {row.narration}
@@ -100,7 +107,7 @@ export default function WarehouseStatementLedgerTable({
         </tbody>
         <tfoot>
           <tr className="bg-slate-50 font-semibold dark:bg-[var(--theme-surface-muted)]">
-            <td colSpan={5} className={cell('text-right')}>
+            <td colSpan={6} className={cell('text-right')}>
               Total :
             </td>
             <td className={cell('text-right tabular-nums')}>{formatTallyAmount(totalDr) || '0.00'}</td>

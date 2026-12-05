@@ -2,6 +2,7 @@
 
 import { query } from '@/lib/db';
 import { INR_PER_UNIT } from '@/lib/domain/books';
+import { sqlTimestamptzInInclusiveCalendarRange } from '@/lib/businessTime';
 
 export type IcTransferListKpis = {
   icPurchaseInr: number;
@@ -22,30 +23,39 @@ export async function fetchIcTransferListKpisAction(
   const params: unknown[] = [startDate || '1970-01-01', endDate || '2099-12-31'];
   if (branchId) params.push(branchId);
 
-  const purchaseRes = await query(
+  const kpiRes = await query(
     `SELECT
-       COALESCE(SUM(CASE WHEN p.settlement_mode = 'cash' THEN p.units ELSE 0 END), 0) AS ic_units,
-       COALESCE(SUM(CASE WHEN p.settlement_mode = 'metal' THEN p.metal_weight_g ELSE 0 END), 0) AS metal_g
-     FROM ic_purchases p
-     LEFT JOIN ic_warehouses w ON w.id = p.warehouse_id
-     WHERE p.created_at >= $1::date AND p.created_at < ($2::date + interval '1 day')
-     ${branchFilter}`,
+       (SELECT COALESCE(SUM(CASE WHEN p.settlement_mode = 'cash' THEN p.units ELSE 0 END), 0)
+        FROM ic_purchases p
+        LEFT JOIN ic_warehouses w ON w.id = p.warehouse_id
+        WHERE ${sqlTimestamptzInInclusiveCalendarRange('p.created_at', '$1', '$2')}
+        ${branchFilter}) AS purchase_ic_units,
+       (SELECT COALESCE(SUM(CASE WHEN p.settlement_mode = 'metal' THEN p.metal_weight_g ELSE 0 END), 0)
+        FROM ic_purchases p
+        LEFT JOIN ic_warehouses w ON w.id = p.warehouse_id
+        WHERE ${sqlTimestamptzInInclusiveCalendarRange('p.created_at', '$1', '$2')}
+        ${branchFilter}) AS purchase_metal_g,
+       (SELECT COALESCE(SUM(CASE WHEN s.settlement_mode = 'cash' AND s.order_status = 'completed' THEN s.units ELSE 0 END), 0)
+        FROM ic_sales s
+        LEFT JOIN ic_warehouses w ON w.id = s.warehouse_id
+        WHERE ${sqlTimestamptzInInclusiveCalendarRange('s.created_at', '$1', '$2')}
+        ${branchFilter}) AS sale_ic_units,
+       (SELECT COALESCE(SUM(CASE WHEN s.settlement_mode = 'metal' AND s.order_status = 'completed' THEN s.metal_weight_g ELSE 0 END), 0)
+        FROM ic_sales s
+        LEFT JOIN ic_warehouses w ON w.id = s.warehouse_id
+        WHERE ${sqlTimestamptzInInclusiveCalendarRange('s.created_at', '$1', '$2')}
+        ${branchFilter}) AS sale_metal_g`,
     params,
   );
 
-  const saleRes = await query(
-    `SELECT
-       COALESCE(SUM(CASE WHEN s.settlement_mode = 'cash' AND s.order_status = 'completed' THEN s.units ELSE 0 END), 0) AS ic_units,
-       COALESCE(SUM(CASE WHEN s.settlement_mode = 'metal' AND s.order_status = 'completed' THEN s.metal_weight_g ELSE 0 END), 0) AS metal_g
-     FROM ic_sales s
-     LEFT JOIN ic_warehouses w ON w.id = s.warehouse_id
-     WHERE s.created_at >= $1::date AND s.created_at < ($2::date + interval '1 day')
-     ${branchFilter}`,
-    params,
-  );
-
-  const pu = purchaseRes.rows[0] || {};
-  const sa = saleRes.rows[0] || {};
+  const pu = {
+    ic_units: kpiRes.rows[0]?.purchase_ic_units,
+    metal_g: kpiRes.rows[0]?.purchase_metal_g,
+  };
+  const sa = {
+    ic_units: kpiRes.rows[0]?.sale_ic_units,
+    metal_g: kpiRes.rows[0]?.sale_metal_g,
+  };
   return {
     icPurchaseInr: Number(pu.ic_units || 0) * INR_PER_UNIT,
     icSaleInr: Number(sa.ic_units || 0) * INR_PER_UNIT,

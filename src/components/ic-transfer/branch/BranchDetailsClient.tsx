@@ -16,6 +16,7 @@ import BranchModal from '@/components/ic-transfer/branch/BranchModal';
 import BranchDepositModal from '@/components/ic-transfer/branch/BranchDepositModal';
 import IcFundsAccountVoucherModal from '@/components/ic-funds/IcFundsAccountVoucherModal';
 import { HQ_IC_FUNDS_BRANCH_ID } from '@/lib/icFunds/hqBranch';
+import { DEFAULT_BRANCH_TIMEZONE, todayInTimeZone } from '@/lib/businessTime';
 import type { BranchDetailContentTab } from '@/components/ic-transfer/branch/BranchDetailDepositsPanel';
 import type { ICBranchDeposit } from '@/types';
 import { computeBranchDepositKpis } from '@/lib/icTransfer/branchDepositKpis';
@@ -206,7 +207,7 @@ export default function BranchDetailsClient({
           book="AED"
           lockBook
           fixedIcBranchId={branch.id}
-          defaultVoucherDate={new Date().toISOString().slice(0, 10)}
+          defaultVoucherDate={todayInTimeZone(DEFAULT_BRANCH_TIMEZONE)}
           onClose={() => setPrModal(null)}
           onSaved={() => {
             setDepositRefreshToken(t => t + 1);

@@ -25,8 +25,8 @@ export function rangeThroughEnd(range: DateFilterRange): DateFilterRange {
 }
 
 /**
- * Trading capital: opening stock/cash plus realized P&L (available to buy again).
- * Physical stock stays on the inventory strip; this is the accounts closing.
+ * AED opening includes retained realized P&L before the period.
+ * Closing (in dealBookKpis) adds period IC P&L + metal FX P&L on top of payable flow.
  */
 export function computeWarehouseTradingCapital(opts: {
   purchases: ICPurchase[];
@@ -36,7 +36,8 @@ export function computeWarehouseTradingCapital(opts: {
   openingAed?: number;
 }): {
   aedOpening: number;
-  aedClosing: number;
+  aedProfitBefore: number;
+  aedProfitThrough: number;
   metalInrBefore: number;
   metalInrThrough: number;
 } {
@@ -57,9 +58,12 @@ export function computeWarehouseTradingCapital(opts: {
     range: rangeThroughEnd(opts.range),
     warehouses,
   });
+  const aedProfitBefore = aedProfitOf(plBefore);
+  const aedProfitThrough = aedProfitOf(plThrough);
   return {
-    aedOpening: roundMoney(baseAed + aedProfitOf(plBefore)),
-    aedClosing: roundMoney(baseAed + aedProfitOf(plThrough)),
+    aedOpening: roundMoney(baseAed + aedProfitBefore),
+    aedProfitBefore,
+    aedProfitThrough,
     metalInrBefore: roundMoney(plBefore.metalProfitInr),
     metalInrThrough: roundMoney(plThrough.metalProfitInr),
   };

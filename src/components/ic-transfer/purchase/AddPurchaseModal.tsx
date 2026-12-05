@@ -8,6 +8,7 @@ import { SmoothCollapse, SmoothModeSwap } from '@/components/ui/SmoothHeight';
 import EntitySearchSelect from '@/components/ui/EntitySearchSelect';
 import { asicInput } from '@/components/asic/ui';
 import ICTransferModalFormFooter from '@/components/ic-transfer/shared/ICTransferModalFormFooter';
+import { formatBranchDateTime } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { ICPurchase, ICWarehouse } from '@/types';
 import SettlementModeToggle from '../shared/SettlementModeToggle';
@@ -123,13 +124,7 @@ function PurchaseField({
 }
 
 function formatModalTimestamp(d: Date): string {
-  return d.toLocaleString(undefined, {
-    month: 'numeric',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatBranchDateTime(d);
 }
 
 export default function AddPurchaseModal({

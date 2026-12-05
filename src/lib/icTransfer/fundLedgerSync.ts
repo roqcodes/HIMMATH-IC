@@ -16,6 +16,7 @@ export async function syncICSaleFundLedger(
     deferWarehouseMarginRepair?: boolean;
     onlyCurrentSaleMargin?: boolean;
     repairWarehouseMarginsOnVoid?: boolean;
+    isNew?: boolean;
   },
 ): Promise<void> {
   await syncICSaleToICFunds(saleId, client as DbClient | undefined, options);
@@ -24,7 +25,7 @@ export async function syncICSaleFundLedger(
 export async function syncICPurchaseFundLedger(
   purchaseId: string,
   client?: PoolClient,
-  options?: { skipWarehouseMarginRepair?: boolean },
+  options?: { skipWarehouseMarginRepair?: boolean; isNew?: boolean },
 ): Promise<void> {
   await syncICPurchaseToICFunds(purchaseId, client as DbClient | undefined, options);
 }

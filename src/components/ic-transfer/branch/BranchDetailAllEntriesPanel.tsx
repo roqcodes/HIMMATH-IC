@@ -12,6 +12,7 @@ import { FmtLedgerAed } from '@/lib/icFunds/format';
 import { formatTallyVoucherNo } from '@/lib/icFunds/tallyLedgerPdf';
 import type { DateFilterRange } from '@/lib/dateFilterRange';
 import type { ICBranchDeposit, ICFundVoucher } from '@/types';
+import { formatBranchDate } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 
 type Entry = {
@@ -44,10 +45,10 @@ const COLUMNS: ICTransferTableColumn[] = [
 function DateCell({ value }: { value: string }) {
   if (!value) return <span className="text-slate-400">—</span>;
   const datePart = value.slice(0, 10);
-  const parsed = new Date(`${datePart}T12:00:00`);
+  const parsed = new Date(`${datePart}T12:00:00Z`);
   return Number.isNaN(parsed.getTime()) ? <span>—</span> : (
     <span className="whitespace-nowrap text-xs font-medium text-slate-800">
-      {parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+      {formatBranchDate(parsed)}
     </span>
   );
 }

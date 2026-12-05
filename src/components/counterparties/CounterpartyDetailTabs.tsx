@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import AsicTabBar from '@/components/asic/AsicTabBar';
+import { formatBranchDate, formatBranchTime } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { listCounterpartyDealVouchersAction } from '@/app/actions/icFundsActions';
 import {
@@ -88,10 +89,10 @@ function DateCell({ iso }: { iso?: string }) {
   return (
     <div className="leading-tight">
       <div className="text-xs font-medium text-slate-800">
-        {new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+        {formatBranchDate(iso)}
       </div>
       <div className="text-[10px] text-slate-400">
-        {new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+        {formatBranchTime(iso)}
       </div>
     </div>
   );

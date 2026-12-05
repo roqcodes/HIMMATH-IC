@@ -128,7 +128,7 @@ describe('warehouse KPI fixture Zak buy + Ronak sell', () => {
     assert.equal(slice.metalProfitAed, 0);
   });
 
-  it('AED closing is opening plus realized IC P&L (available capital)', () => {
+  it('AED closing is agent payable plus realized IC P&L', () => {
     const buy: ICPurchase = {
       id: 'p-ic',
       warehouseId: 'w1',
@@ -153,12 +153,70 @@ describe('warehouse KPI fixture Zak buy + Ronak sell', () => {
       [buy],
       [sell],
       range,
-      { aed: 0 },
-      [{ id: 'w1', openingStock: 0, openingAed: 0, openingInr: 0 }],
+      { aed: 1_000 },
+      [{ id: 'w1', openingStock: 0, openingAed: 1_000, openingInr: 0 }],
     );
-    assert.equal(books.aed.closing, 20);
+    assert.equal(books.aed.opening, 1_000);
+    assert.equal(books.aed.closing, 1_000);
     assert.equal(books.aed.periodDebit, 100);
     assert.equal(books.aed.periodCredit, 120);
+  });
+
+  it('AED closing with purchases only adds to opening payable', () => {
+    const buy: ICPurchase = {
+      id: 'p-ic',
+      warehouseId: 'w1',
+      units: 10,
+      unitRate: 1,
+      aedTotal: 1_316_428.33,
+      settlementMode: 'cash',
+      createdAt: '2026-11-02T10:00:00.000Z',
+    };
+    const books = computeCombinedTradeBookKpis([buy], [], range, {
+      aed: 3_438_317.75,
+    });
+    assert.equal(books.aed.opening, 3_438_317.75);
+    assert.equal(books.aed.closing, 4_754_746.08);
+  });
+
+  it('AED closing adds that period IC P&L (opening stock WAC)', () => {
+    const buy: ICPurchase = {
+      id: 'p-reference',
+      warehouseId: 'reference',
+      units: 36_487_080 / 100_000,
+      unitRate: 36.0793,
+      aedTotal: 1_316_428.33,
+      settlementMode: 'cash',
+      createdAt: '2026-11-02T00:00:00.000Z',
+    };
+    const sell: ICSale = {
+      id: 's-reference',
+      customerName: 'Reference customer',
+      warehouseId: 'reference',
+      units: 22_899_400 / 100_000,
+      unitRate: 36.275,
+      aedAmount: 830_647.22,
+      settlementMode: 'cash',
+      orderStatus: 'completed',
+      createdAt: '2026-11-03T00:00:00.000Z',
+    };
+    const warehouse = {
+      id: 'reference',
+      openingStock: 95_472_954.73 / 100_000,
+      openingAed: 3_438_317.75,
+      openingInr: 0,
+    };
+    const books = computeCombinedTradeBookKpis(
+      [buy],
+      [sell],
+      range,
+      { aed: warehouse.openingAed },
+      [warehouse],
+    );
+    assert.equal(books.aed.opening, 3_438_317.75);
+    assert.equal(books.aed.periodDebit, 1_316_428.33);
+    assert.equal(books.aed.periodCredit, 830_647.22);
+    assert.equal(books.aed.closing, 3_929_641.47);
   });
 
   it('INR strip: period net buy/sell, closing unsold metal is 0', () => {

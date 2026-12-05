@@ -21,6 +21,15 @@ import { logger } from '@/lib/logger';
 import { loadBranchTimeZoneInTx } from '@/lib/branchTimeZoneDb';
 import { ledgerVoucherDateFromInstant } from '@/lib/toIsoDateString';
 import { formatDealVoucherNotes } from '@/lib/icFunds/voucherNarration';
+import {
+  voidInrVoucherByReference,
+  ensureInrWarehouseAccount,
+  ensureInrSystemAccount,
+  postInrJournalInTx,
+  ensureInrLinkedAccount,
+  applyInrAccountOpening,
+  syncWarehouseCurrentStockFromInrAccounts,
+} from '@/lib/ledgers/inr/inrFundSync';
 
 export type DbClient = {
   query: (text: string, params?: unknown[]) => Promise<QueryResult>;
@@ -44,6 +53,13 @@ const SALE_VOID_STATUSES = new Set<string>(IC_SALE_VOID_ORDER_STATUSES);
 const STARTER_TILLS = ['Collection', 'Fund', 'Cashier'] as const;
 const SYNC_ACTOR = 'IC Transfer sync';
 const INR_PER_IC_UNIT = INR_PER_UNIT;
+const aedSystemAccountCache = new Map<string, string>();
+
+let allocationMod: typeof import('@/lib/capital/allocation') | null = null;
+async function capitalAllocation() {
+  if (!allocationMod) allocationMod = await import('@/lib/capital/allocation');
+  return allocationMod;
+}
 
 async function postWarehouseInrMovement(
   client: DbClient,
@@ -54,12 +70,13 @@ async function postWarehouseInrMovement(
   referenceType: string,
   referenceId: string,
   notes: string,
+  skipVoid = false,
 ): Promise<void> {
   const warehouseId = String(warehouseIdRaw || '').trim();
   const amount = roundLedgerAmount((Number(unitsRaw) || 0) * INR_PER_IC_UNIT);
-  const { voidInrVoucherByReference, ensureInrWarehouseAccount, ensureInrSystemAccount, postInrJournalInTx } =
-    await import('@/lib/ledgers/inr/inrFundSync');
-  await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, referenceType, referenceId);
+  if (!skipVoid) {
+    await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, referenceType, referenceId);
+  }
   if (!warehouseId || amount <= 0) return;
   const warehouseAccount = await ensureInrWarehouseAccount(client, warehouseId, HQ_IC_FUNDS_BRANCH_ID);
   const clearingAccount = await ensureInrSystemAccount(
@@ -205,7 +222,7 @@ export async function ensureLinkedAccount(
   const displayName = accountDisplayName(params.sourceType, params.name);
 
   const existing = await client.query(
-    `SELECT id FROM ic_fund_accounts
+    `SELECT id, source_type, source_id, phone, account_type FROM ic_fund_accounts
      WHERE branch_id = $1 AND (
        (source_type = $2 AND source_id = $3)
        OR (account_type = 'personal' AND LOWER(TRIM(name)) = LOWER(TRIM($4)))
@@ -215,17 +232,26 @@ export async function ensureLinkedAccount(
     [params.branchId, params.sourceType, sourceId, displayName],
   );
   if (existing.rows.length > 0) {
-    const accountId = String(existing.rows[0].id);
+    const row = existing.rows[0];
+    const accountId = String(row.id);
     const linkedType = params.sourceType === 'ic_branch' ? 'bank' : null;
-    await client.query(
-      `UPDATE ic_fund_accounts
-       SET source_type = COALESCE(source_type, $1),
-           source_id = COALESCE(source_id, $2),
-           phone = COALESCE($3, phone),
-           account_type = CASE WHEN $5::text IS NOT NULL THEN $5 ELSE account_type END
-       WHERE id = $4`,
-      [params.sourceType, sourceId, params.phone || null, accountId, linkedType],
-    );
+    const phone = params.phone || null;
+    const alreadyLinked =
+      String(row.source_type || '') === params.sourceType &&
+      String(row.source_id || '') === sourceId &&
+      (!phone || String(row.phone || '') === phone) &&
+      (!linkedType || String(row.account_type) === linkedType);
+    if (!alreadyLinked) {
+      await client.query(
+        `UPDATE ic_fund_accounts
+         SET source_type = COALESCE(source_type, $1),
+             source_id = COALESCE(source_id, $2),
+             phone = COALESCE($3, phone),
+             account_type = CASE WHEN $5::text IS NOT NULL THEN $5 ELSE account_type END
+         WHERE id = $4`,
+        [params.sourceType, sourceId, phone, accountId, linkedType],
+      );
+    }
     return accountId;
   }
 
@@ -286,6 +312,10 @@ export async function ensureSystemAccount(
   accountType: 'income' | 'd_expense' | 'profit' | 'personal',
   sourceId: string,
 ): Promise<string> {
+  const cacheKey = `${branchId}:${sourceId}`;
+  const cached = aedSystemAccountCache.get(cacheKey);
+  if (cached) return cached;
+
   const existing = await client.query(
     `SELECT id, name, account_type, source_type, source_id FROM ic_fund_accounts
      WHERE branch_id = $1 AND source_type = 'ic_system' AND source_id = $2
@@ -308,6 +338,7 @@ export async function ensureSystemAccount(
         [name, accountType, sourceId, id],
       );
     }
+    aedSystemAccountCache.set(cacheKey, id);
     return id;
   }
 
@@ -329,6 +360,7 @@ export async function ensureSystemAccount(
        WHERE id = $4`,
       [sourceId, accountType, name, foundId],
     );
+    aedSystemAccountCache.set(cacheKey, foundId);
     return foundId;
   }
 
@@ -341,7 +373,10 @@ export async function ensureSystemAccount(
      ) VALUES ($1, $2, $3, $4, 0, 'Auto-seeded for IC Transfer', 'ic_system', $5)`,
     [id, branchId, name, accountType, sourceId],
   );
-  if (inserted) return id;
+  if (inserted) {
+    aedSystemAccountCache.set(cacheKey, id);
+    return id;
+  }
 
   const retry = await client.query(
     `SELECT id FROM ic_fund_accounts
@@ -355,7 +390,9 @@ export async function ensureSystemAccount(
   if (retry.rows.length === 0) {
     throw new Error(`Could not ensure IC Funds system account ${name}`);
   }
-  return String(retry.rows[0].id);
+  const found = String(retry.rows[0].id);
+  aedSystemAccountCache.set(cacheKey, found);
+  return found;
 }
 
 async function resolveBankTillAccount(
@@ -442,8 +479,7 @@ async function voidSaleMarginVouchers(
   branchId: string,
   saleId: string,
 ): Promise<void> {
-  await voidVoucherByReference(client, branchId, 'ic_sale_cogs', saleId);
-  await voidVoucherByReference(client, branchId, 'ic_sale_profit', saleId);
+  await voidVouchersByReferenceTypes(client, branchId, saleId, ['ic_sale_cogs', 'ic_sale_profit']);
 }
 
 async function loadWarehouseInventoryEvents(
@@ -452,89 +488,92 @@ async function loadWarehouseInventoryEvents(
   excludeSaleId: string,
   asOf: unknown,
 ): Promise<WarehouseInventoryEvent[]> {
-  const purchasesRes = await client.query(
-    `SELECT id, units, unit_rate, aed_total, created_at
-     FROM ic_purchases
-     WHERE warehouse_id = $1 AND created_at <= $2::timestamptz
-       AND COALESCE(settlement_mode, 'cash') <> 'metal'
-     ORDER BY created_at ASC, id ASC`,
-    [warehouseId, asOf],
-  );
-
-  const salesRes = await client.query(
-    `SELECT id, units, unit_rate, aed_amount, service_charge, collected_units,
-            created_at, created_at AS completed_at
-     FROM ic_sales
-     WHERE warehouse_id = $1
-       AND order_status = 'completed'
-       AND COALESCE(settlement_mode, 'cash') <> 'metal'
-       AND id <> $2::uuid
-       AND created_at <= $3::timestamptz
-     ORDER BY created_at ASC, id ASC`,
+  const res = await client.query(
+    `SELECT kind, sort_key, at, units, unit_rate, aed_total, aed_amount, service_charge,
+            collected_units, settlement_mode, metal_payment_method, inr_total, lab_total_inr,
+            split_inr_paid, opening_stock, opening_aed, opening_inr
+     FROM (
+       SELECT 'opening'::text AS kind, NULL::text AS sort_key, NULL::timestamptz AS at,
+              NULL::numeric AS units, NULL::numeric AS unit_rate, NULL::numeric AS aed_total,
+              NULL::numeric AS aed_amount, NULL::numeric AS service_charge, NULL::numeric AS collected_units,
+              NULL::text AS settlement_mode, NULL::text AS metal_payment_method,
+              NULL::numeric AS inr_total, NULL::numeric AS lab_total_inr, NULL::numeric AS split_inr_paid,
+              opening_stock, opening_aed, opening_inr
+       FROM ic_warehouses WHERE id = $1
+       UNION ALL
+       SELECT 'purchase', id::text, created_at, units, unit_rate, aed_total,
+              NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+              NULL, NULL, NULL
+       FROM ic_purchases
+       WHERE warehouse_id = $1 AND created_at <= $3::timestamptz
+         AND COALESCE(settlement_mode, 'cash') <> 'metal'
+       UNION ALL
+       SELECT 'sale', id::text, created_at, units, unit_rate, NULL,
+              aed_amount, service_charge, collected_units, NULL, NULL, NULL, NULL, NULL,
+              NULL, NULL, NULL
+       FROM ic_sales
+       WHERE warehouse_id = $1
+         AND order_status = 'completed'
+         AND COALESCE(settlement_mode, 'cash') <> 'metal'
+         AND id <> $2::uuid
+         AND created_at <= $3::timestamptz
+       UNION ALL
+       SELECT 'metal_inr', id::text, created_at, units, unit_rate, NULL,
+              aed_amount, NULL, NULL, settlement_mode, metal_payment_method, inr_total, lab_total_inr, split_inr_paid,
+              NULL, NULL, NULL
+       FROM ic_sales
+       WHERE warehouse_id = $1
+         AND order_status = 'completed'
+         AND COALESCE(settlement_mode, 'cash') = 'metal'
+         AND COALESCE(metal_payment_method, '') <> 'AED'
+         AND id <> $2::uuid
+         AND created_at <= $3::timestamptz
+     ) e`,
     [warehouseId, excludeSaleId, asOf],
   );
 
   const events: WarehouseInventoryEvent[] = [];
-  const openingRes = await client.query(
-    `SELECT opening_stock, opening_aed, opening_inr FROM ic_warehouses WHERE id = $1 LIMIT 1`,
-    [warehouseId],
-  );
-  const row = openingRes.rows[0];
-  const openingEvent = warehouseOpeningBalanceEvent(
-    row
-      ? resolveWarehouseOpeningBalance({
+  for (const row of res.rows) {
+    const kind = String(row.kind);
+    if (kind === 'opening') {
+      const openingEvent = warehouseOpeningBalanceEvent(
+        resolveWarehouseOpeningBalance({
           openingStock: Number(row.opening_stock) || 0,
           openingAed: Number(row.opening_aed) || 0,
           openingInr: Number(row.opening_inr) || 0,
-        }) ?? undefined
-      : undefined,
-  );
-  if (openingEvent) events.push(openingEvent);
-
-  for (const row of purchasesRes.rows) {
-    const units = Number(row.units) || 0;
-    events.push({
-      kind: 'purchase',
-      at: new Date(String(row.created_at)).getTime(),
-      sortKey: String(row.id),
-      units,
-      cost: purchaseAedTotal(units, Number(row.unit_rate) || 0, row.aed_total),
-    });
-  }
-
-  const metalInrSalesRes = await client.query(
-    `SELECT id, units, unit_rate, aed_amount, settlement_mode, metal_payment_method,
-            inr_total, lab_total_inr, split_inr_paid,
-            created_at AS completed_at, created_at
-     FROM ic_sales
-     WHERE warehouse_id = $1
-       AND order_status = 'completed'
-       AND COALESCE(settlement_mode, 'cash') = 'metal'
-       AND COALESCE(metal_payment_method, '') <> 'AED'
-       AND id <> $2::uuid
-       AND created_at <= $3::timestamptz
-     ORDER BY created_at ASC, id ASC`,
-    [warehouseId, excludeSaleId, asOf],
-  );
-
-  for (const row of metalInrSalesRes.rows) {
-    const units = metalInrSaleIcUnitsFromRow(row);
-    if (units <= 0) continue;
-    events.push({
-      kind: 'purchase',
-      at: new Date(String(row.completed_at)).getTime(),
-      sortKey: `metal-inr-${String(row.id)}`,
-      units,
-      cost: metalInrIcPoolCostAedFromRow(row, units),
-    });
-  }
-
-  for (const row of salesRes.rows) {
+        }) ?? undefined,
+      );
+      if (openingEvent) events.push(openingEvent);
+      continue;
+    }
+    if (kind === 'purchase') {
+      const units = Number(row.units) || 0;
+      events.push({
+        kind: 'purchase',
+        at: new Date(String(row.at)).getTime(),
+        sortKey: String(row.sort_key),
+        units,
+        cost: purchaseAedTotal(units, Number(row.unit_rate) || 0, row.aed_total),
+      });
+      continue;
+    }
+    if (kind === 'metal_inr') {
+      const units = metalInrSaleIcUnitsFromRow(row);
+      if (units <= 0) continue;
+      events.push({
+        kind: 'purchase',
+        at: new Date(String(row.at)).getTime(),
+        sortKey: `metal-inr-${String(row.sort_key)}`,
+        units,
+        cost: metalInrIcPoolCostAedFromRow(row, units),
+      });
+      continue;
+    }
     events.push({
       kind: 'sale',
-      at: new Date(String(row.completed_at)).getTime(),
-      sortKey: String(row.id),
-      saleId: String(row.id),
+      at: new Date(String(row.at)).getTime(),
+      sortKey: String(row.sort_key),
+      saleId: String(row.sort_key),
       units: Number(row.units) || 0,
       collectedUnits: row.collected_units != null ? Number(row.collected_units) : null,
       unitRate: Number(row.unit_rate) || 0,
@@ -551,72 +590,69 @@ async function loadGlobalInventoryEvents(
   excludeSaleId: string,
   asOf: unknown,
 ): Promise<WarehouseInventoryEvent[]> {
-  const purchasesRes = await client.query(
-    `SELECT id, units, unit_rate, aed_total, created_at
-     FROM ic_purchases
-     WHERE created_at <= $1::timestamptz
-       AND COALESCE(settlement_mode, 'cash') <> 'metal'
-     ORDER BY created_at ASC, id ASC`,
-    [asOf],
-  );
-
-  const salesRes = await client.query(
-    `SELECT id, units, unit_rate, aed_amount, service_charge, collected_units,
-            created_at, created_at AS completed_at
-     FROM ic_sales
-     WHERE order_status = 'completed'
-       AND COALESCE(settlement_mode, 'cash') <> 'metal'
-       AND id <> $2::uuid
-       AND created_at <= $3::timestamptz
-     ORDER BY created_at ASC, id ASC`,
-    [asOf, excludeSaleId, asOf],
+  const res = await client.query(
+    `SELECT kind, sort_key, at, units, unit_rate, aed_total, aed_amount, service_charge,
+            collected_units, settlement_mode, metal_payment_method, inr_total, lab_total_inr, split_inr_paid
+     FROM (
+       SELECT 'purchase'::text AS kind, id::text AS sort_key, created_at AS at,
+              units, unit_rate, aed_total, NULL::numeric AS aed_amount, NULL::numeric AS service_charge,
+              NULL::numeric AS collected_units, NULL::text AS settlement_mode, NULL::text AS metal_payment_method,
+              NULL::numeric AS inr_total, NULL::numeric AS lab_total_inr, NULL::numeric AS split_inr_paid
+       FROM ic_purchases
+       WHERE created_at <= $1::timestamptz
+         AND COALESCE(settlement_mode, 'cash') <> 'metal'
+       UNION ALL
+       SELECT 'sale', id::text, created_at, units, unit_rate, NULL,
+              aed_amount, service_charge, collected_units, NULL, NULL, NULL, NULL, NULL
+       FROM ic_sales
+       WHERE order_status = 'completed'
+         AND COALESCE(settlement_mode, 'cash') <> 'metal'
+         AND id <> $2::uuid
+         AND created_at <= $1::timestamptz
+       UNION ALL
+       SELECT 'metal_inr', id::text, created_at, units, unit_rate, NULL,
+              aed_amount, NULL, NULL, settlement_mode, metal_payment_method, inr_total, lab_total_inr, split_inr_paid
+       FROM ic_sales
+       WHERE order_status = 'completed'
+         AND COALESCE(settlement_mode, 'cash') = 'metal'
+         AND COALESCE(metal_payment_method, '') <> 'AED'
+         AND id <> $2::uuid
+         AND created_at <= $1::timestamptz
+     ) e`,
+    [asOf, excludeSaleId],
   );
 
   const events: WarehouseInventoryEvent[] = [];
-
-  for (const row of purchasesRes.rows) {
-    const units = Number(row.units) || 0;
-    events.push({
-      kind: 'purchase',
-      at: new Date(String(row.created_at)).getTime(),
-      sortKey: String(row.id),
-      units,
-      cost: purchaseAedTotal(units, Number(row.unit_rate) || 0, row.aed_total),
-    });
-  }
-
-  const metalInrSalesRes = await client.query(
-    `SELECT id, units, unit_rate, aed_amount, settlement_mode, metal_payment_method,
-            inr_total, lab_total_inr, split_inr_paid,
-            created_at AS completed_at, created_at
-     FROM ic_sales
-     WHERE order_status = 'completed'
-       AND COALESCE(settlement_mode, 'cash') = 'metal'
-       AND COALESCE(metal_payment_method, '') <> 'AED'
-       AND id <> $2::uuid
-       AND created_at <= $3::timestamptz
-     ORDER BY created_at ASC, id ASC`,
-    [asOf, excludeSaleId, asOf],
-  );
-
-  for (const row of metalInrSalesRes.rows) {
-    const units = metalInrSaleIcUnitsFromRow(row);
-    if (units <= 0) continue;
-    events.push({
-      kind: 'purchase',
-      at: new Date(String(row.completed_at)).getTime(),
-      sortKey: `metal-inr-${String(row.id)}`,
-      units,
-      cost: metalInrIcPoolCostAedFromRow(row, units),
-    });
-  }
-
-  for (const row of salesRes.rows) {
+  for (const row of res.rows) {
+    const kind = String(row.kind);
+    if (kind === 'purchase') {
+      const units = Number(row.units) || 0;
+      events.push({
+        kind: 'purchase',
+        at: new Date(String(row.at)).getTime(),
+        sortKey: String(row.sort_key),
+        units,
+        cost: purchaseAedTotal(units, Number(row.unit_rate) || 0, row.aed_total),
+      });
+      continue;
+    }
+    if (kind === 'metal_inr') {
+      const units = metalInrSaleIcUnitsFromRow(row);
+      if (units <= 0) continue;
+      events.push({
+        kind: 'purchase',
+        at: new Date(String(row.at)).getTime(),
+        sortKey: `metal-inr-${String(row.sort_key)}`,
+        units,
+        cost: metalInrIcPoolCostAedFromRow(row, units),
+      });
+      continue;
+    }
     events.push({
       kind: 'sale',
-      at: new Date(String(row.completed_at)).getTime(),
-      sortKey: String(row.id),
-      saleId: String(row.id),
+      at: new Date(String(row.at)).getTime(),
+      sortKey: String(row.sort_key),
+      saleId: String(row.sort_key),
       units: Number(row.units) || 0,
       collectedUnits: row.collected_units != null ? Number(row.collected_units) : null,
       unitRate: Number(row.unit_rate) || 0,
@@ -637,6 +673,7 @@ async function postSaleMarginVouchers(
   sale: Record<string, unknown>,
   branchId: string,
   branchTz: string,
+  skipExistingVoid = false,
 ): Promise<void> {
   if (String(sale.settlement_mode || '') === 'metal') {
     return;
@@ -692,7 +729,9 @@ async function postSaleMarginVouchers(
   const saleRef = String(sale.id);
   const avgLabel = margin.avgPurchaseRate.toFixed(4);
 
-  await voidVoucherByReference(client, branchId, 'ic_sale_cogs', saleRef);
+  if (!skipExistingVoid) {
+    await voidVouchersByReferenceTypes(client, branchId, saleRef, ['ic_sale_cogs', 'ic_sale_profit']);
+  }
 
   if (margin.cogs > 0) {
     await postVoucherInTx(client, {
@@ -745,8 +784,6 @@ async function postSaleMarginVouchers(
       const { tryAllocateCapitalFromAedVoucher } = await import('@/lib/capital/voucherHook');
       await tryAllocateCapitalFromAedVoucher(client, branchId, profitVoucherId);
     }
-  } else {
-    await voidVoucherByReference(client, branchId, 'ic_sale_profit', saleRef);
   }
 }
 
@@ -877,29 +914,39 @@ async function ensureInventoryAccount(
   return ensureSystemAccount(client, branchId, 'IC Stock', 'personal', 'ic_inventory');
 }
 
+export async function voidVouchersByReferenceTypes(
+  client: DbClient,
+  branchId: string,
+  referenceId: string,
+  referenceTypes: readonly string[],
+): Promise<void> {
+  if (referenceTypes.length === 0) return;
+  const { voidCapitalAllocationsForVouchers } = await capitalAllocation();
+  const updated = await client.query(
+    `UPDATE ic_fund_vouchers
+     SET status = 'void',
+         voided_at = CURRENT_TIMESTAMP,
+         voided_by_name = $4
+     WHERE branch_id = $1 AND reference_id = $2 AND reference_type = ANY($3::text[])
+       AND status IN ('active', 'pending')
+     RETURNING id`,
+    [branchId, referenceId, referenceTypes, SYNC_ACTOR],
+  );
+  if (updated.rows.length === 0) return;
+  await voidCapitalAllocationsForVouchers(
+    client,
+    updated.rows.map(row => String(row.id)),
+    'AED',
+  );
+}
+
 export async function voidVoucherByReference(
   client: DbClient,
   branchId: string,
   referenceType: string,
   referenceId: string,
 ): Promise<void> {
-  const { voidCapitalAllocationsForVoucher } = await import('@/lib/capital/allocation');
-  const existing = await client.query(
-    `SELECT id FROM ic_fund_vouchers
-     WHERE branch_id = $1 AND reference_type = $2 AND reference_id = $3 AND status IN ('active', 'pending')`,
-    [branchId, referenceType, referenceId],
-  );
-  for (const row of existing.rows) {
-    await voidCapitalAllocationsForVoucher(client, String(row.id), 'AED');
-  }
-  await client.query(
-    `UPDATE ic_fund_vouchers
-     SET status = 'void',
-         voided_at = CURRENT_TIMESTAMP,
-         voided_by_name = $4
-     WHERE branch_id = $1 AND reference_type = $2 AND reference_id = $3 AND status IN ('active', 'pending')`,
-    [branchId, referenceType, referenceId, SYNC_ACTOR],
-  );
+  await voidVouchersByReferenceTypes(client, branchId, referenceId, [referenceType]);
 }
 
 /** Permanently remove journals for a deleted source after their allocations have been voided. */
@@ -1091,7 +1138,6 @@ export async function syncICCounterpartyFundAccount(counterpartyId: string): Pro
     if (aedAccountId) {
       await applyAedAccountOpening(db, aedAccountId, Number(row.opening_aed) || 0);
     }
-    const { ensureInrLinkedAccount, applyInrAccountOpening } = await import('@/lib/ledgers/inr/inrFundSync');
     const inrAccountId = await ensureInrLinkedAccount(
       db,
       HQ_IC_FUNDS_BRANCH_ID,
@@ -1131,8 +1177,6 @@ export async function syncICWarehouseFundAccount(warehouseId: string): Promise<s
     if (aedAccountId) {
       await applyAedAccountOpening(db, aedAccountId, Number(row.opening_aed) || 0);
     }
-    const { ensureInrWarehouseAccount, syncWarehouseCurrentStockFromInrAccounts } =
-      await import('@/lib/ledgers/inr/inrFundSync');
     const inrAccountId = await withTransaction(async (client) => {
       const accountId = await ensureInrWarehouseAccount(client, warehouseId, HQ_IC_FUNDS_BRANCH_ID);
       if (accountId) {
@@ -1154,7 +1198,7 @@ export async function syncICWarehouseFundAccount(warehouseId: string): Promise<s
 export async function syncICPurchaseToICFunds(
   purchaseId: string,
   transactionClient?: DbClient,
-  options?: { skipWarehouseMarginRepair?: boolean },
+  options?: { skipWarehouseMarginRepair?: boolean; isNew?: boolean },
 ): Promise<void> {
   try {
     if (!transactionClient) await ensureHqIcFundsBranch();
@@ -1166,12 +1210,14 @@ export async function syncICPurchaseToICFunds(
       const branchId = await resolvePurchaseBranchId(client, purchaseId);
       const branchTz = await loadBranchTimeZoneInTx(client, branchId);
       const metal = isMetalSettlement(purchase.settlement_mode);
-      const { voidInrVoucherByReference } = await import('@/lib/ledgers/inr/inrFundSync');
-      await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, 'ic_purchase_inr', purchaseId);
+      const isNew = options?.isNew === true;
+      if (!isNew) {
+        await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, 'ic_purchase_inr', purchaseId);
+      }
 
       if (metal) {
         const { syncMetalPurchaseLedgers } = await import('@/lib/metal/posting');
-        await syncMetalPurchaseLedgers(client, purchase, branchId, branchTz);
+        await syncMetalPurchaseLedgers(client, purchase, branchId, branchTz, { skipExistingVoid: isNew });
         if (!options?.skipWarehouseMarginRepair) {
           await repairCompletedMetalSalesForPurchase(client, purchaseId, branchId, branchTz);
         }
@@ -1182,8 +1228,10 @@ export async function syncICPurchaseToICFunds(
         return;
       }
 
-      const { voidMetalPurchaseLedgers } = await import('@/lib/metal/posting');
-      await voidMetalPurchaseLedgers(client, branchId, purchaseId);
+      if (!isNew) {
+        const { voidMetalPurchaseLedgers } = await import('@/lib/metal/posting');
+        await voidMetalPurchaseLedgers(client, branchId, purchaseId);
+      }
 
       const units = Number(purchase.units) || 0;
       const warehouseId = purchase.warehouse_id ? String(purchase.warehouse_id) : null;
@@ -1193,13 +1241,14 @@ export async function syncICPurchaseToICFunds(
           'ic_purchase_inr',
           purchaseId,
           formatDealVoucherNotes(purchaseId, purchase.notes != null ? String(purchase.notes) : null, 'WH in'),
+          isNew,
         );
       }
       const amount = roundLedgerAmount(
         purchaseAedTotal(units, Number(purchase.unit_rate) || 0, purchase.aed_total),
       );
       if (amount <= 0) {
-        await voidVoucherByReference(client, branchId, 'ic_purchase', purchaseId);
+        if (!isNew) await voidVoucherByReference(client, branchId, 'ic_purchase', purchaseId);
         return;
       }
 
@@ -1274,7 +1323,6 @@ export async function removeICPurchaseFromICFunds(purchaseId: string, transactio
       const { voidMetalPurchaseLedgers } = await import('@/lib/metal/posting');
       await voidMetalPurchaseLedgers(client, branchId, purchaseId);
       await voidVoucherByReference(client, branchId, 'ic_purchase', purchaseId);
-      const { voidInrVoucherByReference } = await import('@/lib/ledgers/inr/inrFundSync');
       await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, 'ic_purchase_inr', purchaseId);
       await deleteVouchersByReference(client, branchId, [
         'ic_purchase', 'metal_purchase_aed', 'ic_purchase_inr', 'metal_purchase', 'lab_test_purchase',
@@ -1295,6 +1343,7 @@ export async function syncICSaleToICFunds(
     deferWarehouseMarginRepair?: boolean;
     onlyCurrentSaleMargin?: boolean;
     repairWarehouseMarginsOnVoid?: boolean;
+    isNew?: boolean;
   },
 ): Promise<void> {
   try {
@@ -1308,9 +1357,9 @@ export async function syncICSaleToICFunds(
       const branchTz = await loadBranchTimeZoneInTx(client, branchId);
       const orderStatus = String(sale.order_status || '');
       const metal = isMetalSettlement(sale.settlement_mode);
+      const isNew = options?.isNew === true;
 
       if (SALE_VOID_STATUSES.has(orderStatus)) {
-        const { voidInrVoucherByReference } = await import('@/lib/ledgers/inr/inrFundSync');
         await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, 'ic_sale_inr', saleId);
         await voidSaleMarginVouchers(client, branchId, saleId);
         const { voidMetalSaleLedgers } = await import('@/lib/metal/posting');
@@ -1331,14 +1380,15 @@ export async function syncICSaleToICFunds(
         return;
       }
 
-      const { voidInrVoucherByReference } = await import('@/lib/ledgers/inr/inrFundSync');
-      await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, 'ic_sale_inr', saleId);
+      if (!isNew) {
+        await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, 'ic_sale_inr', saleId);
+      }
 
       if (metal) {
-        await voidSaleMarginVouchers(client, branchId, saleId);
+        if (!isNew) await voidSaleMarginVouchers(client, branchId, saleId);
         const { syncMetalSaleLedgers } = await import('@/lib/metal/posting');
-        await syncMetalSaleLedgers(client, sale, branchId, branchTz);
-        await voidMetalCashIcStockVoucher(client, saleId, branchId);
+        await syncMetalSaleLedgers(client, sale, branchId, branchTz, { skipExistingVoid: isNew });
+        if (!isNew) await voidMetalCashIcStockVoucher(client, saleId, branchId);
         const warehouseId = sale.warehouse_id ? String(sale.warehouse_id) : null;
         if (warehouseId && !options?.deferWarehouseMarginRepair && !options?.onlyCurrentSaleMargin) {
           await repairCompletedCashSaleMarginsForWarehouse(client, warehouseId, branchId, branchTz);
@@ -1346,8 +1396,10 @@ export async function syncICSaleToICFunds(
         return;
       }
 
-      const { voidMetalSaleLedgers } = await import('@/lib/metal/posting');
-      await voidMetalSaleLedgers(client, branchId, saleId);
+      if (!isNew) {
+        const { voidMetalSaleLedgers } = await import('@/lib/metal/posting');
+        await voidMetalSaleLedgers(client, branchId, saleId);
+      }
 
       const warehouseId = sale.warehouse_id ? String(sale.warehouse_id) : null;
       if (warehouseId && (orderStatus === 'completed' || orderStatus === 'delivery_pending_admin')) {
@@ -1357,16 +1409,18 @@ export async function syncICSaleToICFunds(
           'ic_sale_inr',
           saleId,
           formatDealVoucherNotes(saleId, sale.notes != null ? String(sale.notes) : null, 'WH out'),
+          isNew,
         );
-      } else {
-        const { voidInrVoucherByReference } = await import('@/lib/ledgers/inr/inrFundSync');
+      } else if (!isNew) {
         await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, 'ic_sale_inr', saleId);
       }
 
       const amount = (Number(sale.aed_amount) || 0) + (Number(sale.service_charge) || 0);
       if (amount <= 0 || (!SALE_GHOST_STATUSES.has(orderStatus) && orderStatus !== 'completed')) {
-        await voidVoucherByReference(client, branchId, 'ic_sale', saleId);
-        await voidSaleMarginVouchers(client, branchId, saleId);
+        if (!isNew) {
+          await voidVoucherByReference(client, branchId, 'ic_sale', saleId);
+          await voidSaleMarginVouchers(client, branchId, saleId);
+        }
         const warehouseId = sale.warehouse_id ? String(sale.warehouse_id) : null;
         if (warehouseId && options?.repairWarehouseMarginsOnVoid) {
           await repairCompletedCashSaleMarginsForWarehouse(client, warehouseId, branchId, branchTz);
@@ -1381,13 +1435,13 @@ export async function syncICSaleToICFunds(
         if (warehouseId) {
           if (!options?.deferWarehouseMarginRepair) {
             if (options?.onlyCurrentSaleMargin) {
-              await postSaleMarginVouchers(client, sale, branchId, branchTz);
+              await postSaleMarginVouchers(client, sale, branchId, branchTz, isNew);
             } else {
               await repairCompletedCashSaleMarginsForWarehouse(client, warehouseId, branchId, branchTz);
             }
           }
         } else {
-          await postSaleMarginVouchers(client, sale, branchId, branchTz);
+          await postSaleMarginVouchers(client, sale, branchId, branchTz, isNew);
         }
       } else {
         await voidSaleMarginVouchers(client, branchId, saleId);
@@ -1437,7 +1491,6 @@ export async function removeICSaleFromICFunds(saleId: string, transactionClient?
       const { voidMetalSaleLedgers } = await import('@/lib/metal/posting');
       await voidMetalSaleLedgers(client, branchId, saleId);
       await voidVoucherByReference(client, branchId, 'ic_sale', saleId);
-      const { voidInrVoucherByReference } = await import('@/lib/ledgers/inr/inrFundSync');
       await voidInrVoucherByReference(client, HQ_IC_FUNDS_BRANCH_ID, 'ic_sale_inr', saleId);
       await voidSaleMarginVouchers(client, branchId, saleId);
       await deleteVouchersByReference(client, branchId, [

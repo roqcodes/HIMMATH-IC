@@ -1,12 +1,13 @@
-import { addCalendarDays } from '@/lib/businessTime';
+import { addCalendarDays, DEFAULT_BRANCH_TIMEZONE, todayInTimeZone } from '@/lib/businessTime';
 import { resolveDateFilterRange } from '@/lib/dateFilterRange';
 
 export const ALL_TIME_START = '2000-01-01';
 
 export type DateStepUnit = 'D' | 'M' | 'Y';
 
+/** Company “today” as YYYY-MM-DD in Asia/Dubai — never UTC or the browser zone. */
 export function todayISO(now: Date = new Date()): string {
-  return now.toISOString().slice(0, 10);
+  return todayInTimeZone(DEFAULT_BRANCH_TIMEZONE, now);
 }
 
 /** Shift a calendar date by day, month, or year. */

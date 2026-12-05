@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { deleteBranchDepositAction, listBranchDepositsAction } from '@/app/actions/branchDepositActions';
 import { ICTransferDeleteIconButton } from '@/components/ic-transfer/shared/ICTransferTableActions';
+import { formatBranchDate, formatBranchTime } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import CounterpartyLink from '@/components/counterparties/CounterpartyLink';
 import { ASICTableRowsSkeleton } from '@/components/asic/ASICTableSkeleton';
@@ -71,14 +72,10 @@ function DepositDateCell({ deposit }: { deposit: ICBranchDeposit }) {
   return (
     <div className="leading-tight">
       <div className="text-xs font-medium text-slate-800">
-        {new Date(deposit.depositDate).toLocaleDateString('en-GB', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })}
+        {formatBranchDate(deposit.depositDate)}
       </div>
       <div className="text-[10px] text-slate-400">
-        {new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+        {formatBranchTime(iso)}
       </div>
     </div>
   );

@@ -5,10 +5,10 @@ import DateRangeField from '@/components/ui/DateRangeField';
 import {
   ALL_TIME_START,
   resolveDisplayDates,
-  todayISO,
   type DateStepUnit,
 } from '@/lib/dateFilterPresets';
 import { resolveDateFilterRange } from '@/lib/dateFilterRange';
+import { useBusinessToday } from '@/hooks/useBusinessToday';
 
 interface DateFilterBarProps {
   dateFilter: string;
@@ -17,7 +17,7 @@ interface DateFilterBarProps {
   setCustomStartDate: (val: string) => void;
   customEndDate: string;
   setCustomEndDate: (val: string) => void;
-  /** Branch calendar today (YYYY-MM-DD). Defaults to UTC “today” when omitted. */
+  /** Company calendar today (YYYY-MM-DD, Asia/Dubai). Defaults to live Dubai today. */
   todayAnchor?: string;
   children?: React.ReactNode;
   /** Flat layout inside a parent toolbar (no outer card). */
@@ -70,7 +70,8 @@ export default function DateFilterBar({
   children,
   embedded = false,
 }: DateFilterBarProps) {
-  const today = useMemo(() => todayAnchor || todayISO(), [todayAnchor]);
+  const liveToday = useBusinessToday();
+  const today = todayAnchor || liveToday;
   const [stepUnit, setStepUnit] = useState<DateStepUnit>('D');
 
   const { from, to } = useMemo(

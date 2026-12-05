@@ -3,12 +3,11 @@ import 'server-only';
 import type { QueryResult } from 'pg';
 import { normalizeMetalPaymentMethod } from '@/lib/domain/books';
 import { roundLedgerAmount } from '@/lib/icFunds/currencyPolicy';
-import { relinkAedAgentLedgerAccounts } from '@/lib/counterparties/aedAgentSync';
 import {
   ensureLinkedAccount,
   ensureSystemAccount,
   postVoucherInTx,
-  voidVoucherByReference,
+  voidVouchersByReferenceTypes,
 } from '@/lib/icFunds/icTransferFundSync';
 import {
   ensureInrCounterpartyAccount,
@@ -16,6 +15,7 @@ import {
   ensureInrSystemAccount,
   metalInrJournalReferenceId,
   postInrJournalInTx,
+  syncWarehouseCurrentStockFromInrAccounts,
   voidInrMetalDealVouchers,
 } from '@/lib/ledgers/inr/inrFundSync';
 import { allocateMetalLotBookedCostAed, allocateMetalLotCostInr } from '@/lib/icTransfer/metalLotCost';
@@ -58,7 +58,6 @@ async function ensureAedAgentAccount(
   if (!row) return null;
   const displayName = String(row.name || agentName);
   const counterpartyId = row.counterparty_id ? String(row.counterparty_id) : null;
-  await relinkAedAgentLedgerAccounts(client);
 
   if (counterpartyId) {
     return ensureLinkedAccount(client, {
@@ -82,6 +81,7 @@ export async function syncMetalPurchaseLedgers(
   purchase: Record<string, unknown>,
   branchId: string,
   branchTz: string,
+  options?: { skipExistingVoid?: boolean },
 ): Promise<void> {
   const purchaseId = String(purchase.id);
   const paymentMethod = normalizeMetalPaymentMethod(
@@ -91,12 +91,16 @@ export async function syncMetalPurchaseLedgers(
   const aedTotal = roundLedgerAmount(Number(purchase.aed_total) || 0);
   const voucherDate = ledgerVoucherDateFromInstant(purchase.created_at, branchTz);
 
-  await voidVoucherByReference(client, branchId, 'ic_purchase', purchaseId);
-  await voidVoucherByReference(client, branchId, 'metal_purchase_aed', purchaseId);
-  await voidInrMetalDealVouchers(client, branchId, purchaseId, [
-    'metal_purchase',
-    'lab_test_purchase',
-  ]);
+  if (!options?.skipExistingVoid) {
+    await voidVouchersByReferenceTypes(client, branchId, purchaseId, [
+      'ic_purchase',
+      'metal_purchase_aed',
+    ]);
+    await voidInrMetalDealVouchers(client, branchId, purchaseId, [
+      'metal_purchase',
+      'lab_test_purchase',
+    ]);
+  }
 
   const labInr = roundLedgerAmount(Number(purchase.lab_total_inr) || 0);
 
@@ -256,7 +260,12 @@ export async function syncMetalPurchaseLedgers(
       notes,
       referenceType: line.referenceType,
       referenceId: metalInrJournalReferenceId(purchaseId, line),
+      skipStockSync: true,
     });
+  }
+  const warehouseIds = [warehouseInr].filter((id): id is string => Boolean(id));
+  if (warehouseIds.length > 0) {
+    await syncWarehouseCurrentStockFromInrAccounts(client, warehouseIds);
   }
 }
 
@@ -265,8 +274,10 @@ export async function voidMetalPurchaseLedgers(
   branchId: string,
   purchaseId: string,
 ): Promise<void> {
-  await voidVoucherByReference(client, branchId, 'ic_purchase', purchaseId);
-  await voidVoucherByReference(client, branchId, 'metal_purchase_aed', purchaseId);
+  await voidVouchersByReferenceTypes(client, branchId, purchaseId, [
+    'ic_purchase',
+    'metal_purchase_aed',
+  ]);
   await voidInrMetalDealVouchers(client, branchId, purchaseId, [
     'metal_purchase',
     'lab_test_purchase',
@@ -347,22 +358,27 @@ export async function syncMetalSaleLedgers(
   sale: Record<string, unknown>,
   branchId: string,
   branchTz: string,
+  options?: { skipExistingVoid?: boolean },
 ): Promise<void> {
   const saleId = String(sale.id);
   const orderStatus = String(sale.order_status || '');
   const paymentMethod = normalizeMetalPaymentMethod(sale.metal_payment_method as string | null);
   const voucherDate = ledgerVoucherDateFromInstant(sale.created_at, branchTz);
 
-  await voidVoucherByReference(client, branchId, 'ic_sale', saleId);
-  await voidVoucherByReference(client, branchId, 'metal_sale_aed', saleId);
-  await voidVoucherByReference(client, branchId, 'metal_sale_ic_stock', saleId);
-  await voidVoucherByReference(client, branchId, 'metal_fx_profit', saleId);
-  await voidInrMetalDealVouchers(client, branchId, saleId, [
-    'metal_sale_profit',
-    'metal_sale_receipt',
-    'metal_sale_cogs',
-    'lab_test_sale',
-  ]);
+  if (!options?.skipExistingVoid) {
+    await voidVouchersByReferenceTypes(client, branchId, saleId, [
+      'ic_sale',
+      'metal_sale_aed',
+      'metal_sale_ic_stock',
+      'metal_fx_profit',
+    ]);
+    await voidInrMetalDealVouchers(client, branchId, saleId, [
+      'metal_sale_profit',
+      'metal_sale_receipt',
+      'metal_sale_cogs',
+      'lab_test_sale',
+    ]);
+  }
 
   if (orderStatus !== 'completed') return;
 
@@ -586,7 +602,12 @@ export async function syncMetalSaleLedgers(
       notes,
       referenceType: line.referenceType,
       referenceId: metalInrJournalReferenceId(saleId, line),
+      skipStockSync: true,
     });
+  }
+
+  if (warehouseInr) {
+    await syncWarehouseCurrentStockFromInrAccounts(client, [warehouseInr]);
   }
 
   const profitRow = await client.query(
@@ -608,10 +629,12 @@ export async function voidMetalSaleLedgers(
   branchId: string,
   saleId: string,
 ): Promise<void> {
-  await voidVoucherByReference(client, branchId, 'ic_sale', saleId);
-  await voidVoucherByReference(client, branchId, 'metal_sale_aed', saleId);
-  await voidVoucherByReference(client, branchId, 'metal_sale_ic_stock', saleId);
-  await voidVoucherByReference(client, branchId, 'metal_fx_profit', saleId);
+  await voidVouchersByReferenceTypes(client, branchId, saleId, [
+    'ic_sale',
+    'metal_sale_aed',
+    'metal_sale_ic_stock',
+    'metal_fx_profit',
+  ]);
   await voidInrMetalDealVouchers(client, branchId, saleId, [
     'metal_sale_profit',
     'metal_sale_receipt',

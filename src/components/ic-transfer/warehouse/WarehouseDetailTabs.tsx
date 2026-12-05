@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import AsicTabBar from '@/components/asic/AsicTabBar';
+import { formatBranchDate, formatBranchTime } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import {
   listLocationPartyVouchersAction,
@@ -90,10 +91,10 @@ function DateCell({ iso }: { iso?: string }) {
   return (
     <div className="leading-tight">
       <div className="text-xs font-medium text-slate-800">
-        {new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+        {formatBranchDate(iso)}
       </div>
       <div className="text-[10px] text-slate-400">
-        {new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+        {formatBranchTime(iso)}
       </div>
     </div>
   );
@@ -370,6 +371,18 @@ export default function WarehouseDetailTabs({
         </div>
       </td>
       <td className={icTdClass('left')}>
+        {p.managerId ? (
+          <CounterpartyLink
+            counterpartyId={p.managerId}
+            name={getSupplierName(p.managerId)}
+            branchSlug={branchSlug || undefined}
+            stopPropagation
+          />
+        ) : (
+          <span className="text-slate-400">—</span>
+        )}
+      </td>
+      <td className={icTdClass('left')}>
         <span className="text-xs font-medium text-slate-700">
           {formatSettlementModeLabel(p.settlementMode, p.metalPaymentMethod)}
         </span>
@@ -436,6 +449,18 @@ export default function WarehouseDetailTabs({
           />
           <DealAgentHint deal={s} nameOf={getSupplierName} branchSlug={branchSlug || undefined} />
         </div>
+      </td>
+      <td className={icTdClass('left')}>
+        {s.managerId ? (
+          <CounterpartyLink
+            counterpartyId={s.managerId}
+            name={getSupplierName(s.managerId)}
+            branchSlug={branchSlug || undefined}
+            stopPropagation
+          />
+        ) : (
+          <span className="text-slate-400">—</span>
+        )}
       </td>
       <td className={icTdClass('left')}>
         <span className="text-xs font-medium text-slate-700">

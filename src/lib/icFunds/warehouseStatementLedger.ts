@@ -1,11 +1,15 @@
 import type { ICWarehousePLLine, ICWarehousePLWarehouseSummary } from '@/lib/icFunds/warehouseProfit';
-import { INR_PER_UNIT } from '@/lib/icTransfer/rateCalculations';
+import { computeIcCashRateFromTotals, INR_PER_UNIT } from '@/lib/icTransfer/rateCalculations';
+
+/** Cash IC sheet RATE ~36; AED÷units without ÷100 lands ~3,600. */
+const IC_SHEET_RATE_MAX = 200;
 
 export type WarehouseStatementLedgerRow = {
   id: string;
   date: string;
   ref: string;
   party: string;
+  manager: string;
   flowType: string;
   narration: string;
   debit: number;
@@ -20,6 +24,11 @@ function lineRef(line: ICWarehousePLLine): string {
   return `${prefix}-${id}`;
 }
 
+function managerLabel(line: ICWarehousePLLine): string {
+  const name = line.managerName?.trim();
+  return name || '—';
+}
+
 function activityLabel(line: ICWarehousePLLine): string {
   if (line.lineKind === 'metal_purchase') return 'Bought metal';
   if (line.lineKind === 'ic_purchase') return 'IC purchase';
@@ -32,7 +41,8 @@ function formatAedRate(rate: number): string {
 }
 
 function aedRateForLine(line: ICWarehousePLLine): number {
-  if (line.saleRate > 0) return line.saleRate;
+  const stored = Number(line.saleRate) || 0;
+  if (stored > 0 && stored <= IC_SHEET_RATE_MAX) return stored;
   if (line.metalRateAedPerG != null && line.metalRateAedPerG > 0) return line.metalRateAedPerG;
   const units = Number(line.units) || 0;
   if (line.settlementMode === 'metal') {
@@ -44,9 +54,13 @@ function aedRateForLine(line: ICWarehousePLLine): number {
     return 0;
   }
   if (units <= 0) return 0;
-  if (line.lineKind === 'ic_purchase' && line.cogs > 0) return line.cogs / units;
-  if (line.lineKind === 'sale' && line.revenue > 0) return line.revenue / units;
-  return 0;
+  if (line.lineKind === 'ic_purchase' && line.cogs > 0) {
+    return computeIcCashRateFromTotals(units, line.cogs);
+  }
+  if (line.lineKind === 'sale' && line.revenue > 0) {
+    return computeIcCashRateFromTotals(units, line.revenue);
+  }
+  return stored;
 }
 
 function lineNarration(line: ICWarehousePLLine): string {
@@ -163,6 +177,7 @@ export function buildWarehouseInrLedger(
       date: line.saleDate,
       ref: lineRef(line),
       party: line.customerName,
+      manager: managerLabel(line),
       flowType: activityLabel(line),
       narration: lineNarration(line),
       debit,
@@ -175,10 +190,7 @@ export function buildWarehouseInrLedger(
   return { opening, closing: balance, rows };
 }
 
-/**
- * AED trading capital: opening (incl. retained P&L) plus realized P&L on each sale.
- * Purchase rows show cost but do not reduce capital (cash becomes stock).
- */
+/** AED agent payable (Dr): opening + purchases − sale collections + realized AED P&L. */
 export function buildWarehouseAedLedger(
   lines: ICWarehousePLLine[],
   summary: ICWarehousePLWarehouseSummary | undefined,
@@ -193,11 +205,13 @@ export function buildWarehouseAedLedger(
     if (purchase) {
       const debit = aedPurchaseDebit(line);
       if (debit <= 0) continue;
+      balance += debit;
       rows.push({
         id: `${line.lineKind}-${line.saleId}`,
         date: line.saleDate,
         ref: lineRef(line),
         party: line.customerName,
+        manager: managerLabel(line),
         flowType: activityLabel(line),
         narration: lineNarration(line),
         debit,
@@ -210,12 +224,13 @@ export function buildWarehouseAedLedger(
 
     const { debit, credit, profit } = aedSaleAmounts(line);
     if (debit <= 0 && credit <= 0 && profit === 0) continue;
-    balance += profit;
+    balance += profit - credit;
     rows.push({
       id: `${line.lineKind}-${line.saleId}`,
       date: line.saleDate,
       ref: lineRef(line),
       party: line.customerName,
+      manager: managerLabel(line),
       flowType: activityLabel(line),
       narration: lineNarration(line),
       debit,

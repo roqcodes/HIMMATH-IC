@@ -2,6 +2,7 @@
 
 import React from 'react';
 import type { Branch, ICSale } from '@/types';
+import { formatBranchDate, formatBranchTime } from '@/lib/businessTime';
 import { getFormattedTxnId } from '@/lib/icTransferMappers';
 import { getAdminSaleCustomerName } from '@/lib/icTransfer/branchOrderOwnership';
 import { SALE_PARTY_COLUMN_LABEL, SALE_FILTER_ALL_PARTIES_LABEL, SALE_FILTER_BY_PARTY_ARIA } from '@/lib/counterparties/labels';
@@ -339,17 +340,10 @@ function SaleRow({
       <td className={icTdClass('left')}>
         <div className="leading-tight">
           <div className="text-xs font-medium text-slate-800">
-            {new Date(s.createdAt || '').toLocaleDateString('en-GB', {
-              day: '2-digit',
-              month: 'short',
-              year: 'numeric',
-            })}
+            {formatBranchDate(s.createdAt || '')}
           </div>
           <div className="text-[10px] text-slate-400">
-            {new Date(s.createdAt || '').toLocaleTimeString('en-US', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
+            {formatBranchTime(s.createdAt || '')}
           </div>
         </div>
       </td>

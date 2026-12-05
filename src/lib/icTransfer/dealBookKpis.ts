@@ -241,7 +241,7 @@ export function computeSaleBookKpis(sales: ICSale[], range: DateFilterRange): De
 
 /**
  * Purchases (Dr) and sales (Cr) for period activity.
- * AED opening/closing = warehouse opening + realized AED P&L (available trading capital).
+ * AED = agent payable (Dr) plus realized AED P&L (IC cash + metal FX) in opening/closing.
  */
 export function computeCombinedTradeBookKpis(
   purchases: ICPurchase[],
@@ -261,11 +261,20 @@ export function computeCombinedTradeBookKpis(
     warehouses,
     openingAed: openingBalances.aed,
   });
+  const aedOpening = round2(
+    (Number(openingBalances.aed) || 0) + (Number(aedFlow.opening) || 0) + capital.aedProfitBefore,
+  );
+  const periodAedProfit = round2(capital.aedProfitThrough - capital.aedProfitBefore);
   return {
     aed: {
       ...aedFlow,
-      opening: capital.aedOpening,
-      closing: capital.aedClosing,
+      opening: aedOpening,
+      closing: round2(
+        aedOpening +
+          (Number(aedFlow.periodDebit) || 0) -
+          (Number(aedFlow.periodCredit) || 0) +
+          periodAedProfit,
+      ),
     },
     inr: {
       ...inrFlow,

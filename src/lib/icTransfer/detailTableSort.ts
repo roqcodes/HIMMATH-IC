@@ -253,6 +253,8 @@ export function warehousePurchaseSortValue(p: ICPurchase, field: string, ctx: Wa
       return getFormattedTxnId(p.id, 'purchase', p);
     case 'Party':
       return ctx.supplierName(effectivePurchaseCounterpartyId(p) || p.supplierId || '');
+    case 'Manager':
+      return p.managerId ? ctx.supplierName(p.managerId) : '';
     case 'Settlement':
       return formatSettlementModeLabel(p.settlementMode, p.metalPaymentMethod);
     case 'Units':
@@ -285,6 +287,8 @@ export function warehouseSaleSortValue(s: ICSale, field: string, ctx: WarehouseD
       return getFormattedTxnId(s.id, 'sale', s);
     case 'Party':
       return ctx.saleCustomerName(s);
+    case 'Manager':
+      return s.managerId ? ctx.supplierName(s.managerId) : '';
     case 'Settlement':
       return formatSettlementModeLabel(s.settlementMode, s.metalPaymentMethod);
     case 'Units':

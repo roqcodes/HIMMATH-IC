@@ -2,7 +2,7 @@ import 'server-only';
 
 import { query } from '@/lib/db';
 import { isHqIcFundsBranchId } from '@/lib/icFunds/hqBranch';
-import { resolveBranchTimeZone } from '@/lib/businessTime';
+import { DEFAULT_BRANCH_TIMEZONE, sqlCalendarDateFromTimestamptz } from '@/lib/businessTime';
 import { normalizeMetalPaymentMethod } from '@/lib/domain/books';
 import { allocateMetalLotCostAed, allocateMetalLotCostInr } from '@/lib/icTransfer/metalLotCost';
 import { computeMetalLotProfit } from '@/lib/icTransfer/metalInventory';
@@ -26,12 +26,11 @@ export async function queryMetalPlPeriodKpis(opts: {
   warehouseId?: string | null;
   branchTimeZone?: string | null;
 }): Promise<MetalPlPeriodKpis> {
-  const { branchId, startDate, endDate, warehouseId, branchTimeZone } = opts;
+  const { branchId, startDate, endDate, warehouseId } = opts;
   const isHqLedger = isHqIcFundsBranchId(branchId);
   const params: unknown[] = [];
   let idx = 1;
-  const tz = resolveBranchTimeZone(branchTimeZone);
-  const saleCalendarDate = `(s.created_at AT TIME ZONE '${tz}')::date`;
+  const saleCalendarDate = sqlCalendarDateFromTimestamptz('s.created_at', DEFAULT_BRANCH_TIMEZONE);
 
   const branchFilter = isHqLedger ? '' : `AND (w.branch_id = $${idx++} OR w.branch_id IS NULL)`;
   if (!isHqLedger) params.push(branchId);

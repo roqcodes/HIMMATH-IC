@@ -38,6 +38,7 @@ import {
   icfTheadRow,
   icfTr,
 } from '@/components/ic-funds/ui';
+import { DEFAULT_BRANCH_TIMEZONE, formatBranchDate, formatBranchTime, todayInTimeZone } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { useWriteAccess } from '@/context/RbacWriteContext';
 import { ASICKPISkeleton, ASICTableSkeleton } from '@/components/asic/ASICTableSkeleton';
@@ -57,10 +58,10 @@ function AllocationDateTimeCell({ iso }: { iso?: string }) {
   return (
     <div className="leading-tight">
       <div className="text-xs font-medium text-slate-800">
-        {d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+        {formatBranchDate(d)}
       </div>
       <div className="text-[10px] text-slate-400">
-        {d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+        {formatBranchTime(d)}
       </div>
     </div>
   );
@@ -275,7 +276,7 @@ export default function CapitalScreen() {
       });
   }, [allocations]);
 
-  const defaultDate = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const defaultDate = useMemo(() => todayInTimeZone(DEFAULT_BRANCH_TIMEZONE), []);
 
   const openModal = (kind: CapitalModalKind) => {
     if (!canWrite) return;

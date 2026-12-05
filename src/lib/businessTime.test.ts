@@ -2,9 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addCalendarDays,
+  calendarDayEndExclusiveUtc,
+  calendarDayStartUtc,
+  composeBranchInstant,
   formatBusinessDate,
   parseCalendarDate,
   resolveBranchTimeZone,
+  sqlTimestamptzInInclusiveCalendarRange,
   toBusinessDate,
   txnDay,
 } from './businessTime';
@@ -72,6 +76,30 @@ describe('addCalendarDays', () => {
   it('adds days without timezone drift', () => {
     assert.equal(addCalendarDays('2026-06-20', -1), '2026-06-19');
     assert.equal(addCalendarDays('2026-06-20', 1), '2026-06-21');
+  });
+});
+
+describe('Dubai calendar day bounds', () => {
+  it('starts a Dubai day at 20:00 UTC the previous calendar day', () => {
+    assert.equal(
+      composeBranchInstant('2026-06-19', '00:00', 'Asia/Dubai'),
+      '2026-06-18T20:00:00.000Z',
+    );
+    assert.equal(
+      calendarDayStartUtc('2026-06-19', 'Asia/Dubai').toISOString(),
+      '2026-06-18T20:00:00.000Z',
+    );
+    assert.equal(
+      calendarDayEndExclusiveUtc('2026-06-19', 'Asia/Dubai').toISOString(),
+      '2026-06-19T20:00:00.000Z',
+    );
+  });
+
+  it('builds sargable SQL using AT TIME ZONE Asia/Dubai', () => {
+    const sql = sqlTimestamptzInInclusiveCalendarRange('s.created_at', '$1', '$2');
+    assert.match(sql, /AT TIME ZONE 'Asia\/Dubai'/);
+    assert.match(sql, /s\.created_at >=/);
+    assert.match(sql, /\+ interval '1 day'/);
   });
 });
 

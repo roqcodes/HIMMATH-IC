@@ -6,6 +6,7 @@ import { CAPITAL_SKIP_ALLOCATION_REFERENCE_TYPES } from '@/lib/capital/constants
 import { ensureHouseInvestor } from '@/lib/capital/ensure';
 import { HQ_IC_FUNDS_BRANCH_ID } from '@/lib/icFunds/hqBranch';
 import type { CapitalAllocationKind } from '@/lib/capital/constants';
+import { calendarDayEndInclusiveUtc } from '@/lib/businessTime';
 import { toIsoDateString, toIsoTimestamp } from '@/lib/toIsoDateString';
 
 type DbClient = {
@@ -122,7 +123,9 @@ async function resolveCapitalShareSnapshot(
   voucherAt?: string,
 ): Promise<CapitalShareSnapshot> {
   const day = toIsoDateString(voucherDate);
-  const at = voucherAt ? toIsoTimestamp(voucherAt) : `${day}T23:59:59.999Z`;
+  const at = voucherAt
+    ? toIsoTimestamp(voucherAt)
+    : calendarDayEndInclusiveUtc(day).toISOString();
 
   const initial = await capitalSharesAsOf(client, branchId, day, at);
   if (initial.totalAedEq > 0.0001) {
@@ -160,17 +163,26 @@ export function shouldAllocateCapitalForReference(referenceType: string | null |
   return !CAPITAL_SKIP_ALLOCATION_REFERENCE_TYPES.has(referenceType);
 }
 
+export async function voidCapitalAllocationsForVouchers(
+  client: DbClient,
+  sourceVoucherIds: string[],
+  sourceBook: 'AED' | 'INR',
+): Promise<void> {
+  if (sourceVoucherIds.length === 0) return;
+  await client.query(
+    `UPDATE ic_capital_allocations
+     SET status = 'void'
+     WHERE source_voucher_id = ANY($1::text[]) AND source_book = $2 AND status = 'active'`,
+    [sourceVoucherIds, sourceBook],
+  );
+}
+
 export async function voidCapitalAllocationsForVoucher(
   client: DbClient,
   sourceVoucherId: string,
   sourceBook: 'AED' | 'INR',
 ): Promise<void> {
-  await client.query(
-    `UPDATE ic_capital_allocations
-     SET status = 'void'
-     WHERE source_voucher_id = $1 AND source_book = $2 AND status = 'active'`,
-    [sourceVoucherId, sourceBook],
-  );
+  await voidCapitalAllocationsForVouchers(client, [sourceVoucherId], sourceBook);
 }
 
 export async function allocateProfitEventInTx(

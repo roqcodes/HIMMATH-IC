@@ -12,6 +12,7 @@ import { computeCurrencyExchangeAmounts, type FxDirection } from '@/lib/fx/amoun
 import { FmtLedgerAed, FmtLedgerInr } from '@/lib/icFunds/format';
 import { notifyIcFundsVoucherPosted } from '@/lib/icFunds/voucherPostedNotify';
 import { icfCard, icfTable, icfTableWrap, icfTd, icfTh, icfTheadRow, icfTr } from '@/components/ic-funds/ui';
+import { DEFAULT_BRANCH_TIMEZONE, todayInTimeZone } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { useWriteAccess } from '@/context/RbacWriteContext';
 import { ASICKPISkeleton, ASICTableSkeleton } from '@/components/asic/ASICTableSkeleton';
@@ -35,7 +36,7 @@ export default function FxScreen() {
   const [inrPerAed, setInrPerAed] = useState(0);
   const [aedBankId, setAedBankId] = useState('');
   const [inrBankId, setInrBankId] = useState('');
-  const [voucherDate, setVoucherDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [voucherDate, setVoucherDate] = useState(() => todayInTimeZone(DEFAULT_BRANCH_TIMEZONE));
   const [notes, setNotes] = useState('');
 
   const load = useCallback(async () => {

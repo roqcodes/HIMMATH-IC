@@ -1277,7 +1277,10 @@ export async function dbAddICPurchaseAction(
         }
       }
 
-      await syncICPurchaseFundLedger(String(res.rows[0].id), client, { skipWarehouseMarginRepair: true });
+      await syncICPurchaseFundLedger(String(res.rows[0].id), client, {
+        skipWarehouseMarginRepair: true,
+        isNew: true,
+      });
 
       return res.rows[0];
     });
@@ -1664,6 +1667,7 @@ export async function dbAddICSaleAction(
       await syncICSaleFundLedger(String(res.rows[0].id), client, {
         deferWarehouseMarginRepair: options?.deferWarehouseMarginRepair === true,
         onlyCurrentSaleMargin: options?.deferWarehouseMarginRepair !== true,
+        isNew: true,
       });
 
       return res.rows[0];

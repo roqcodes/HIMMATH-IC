@@ -5,6 +5,7 @@ import ICTransferDateFilterBar from '@/components/ic-transfer/shared/ICTransferD
 import { getCustomersBySlug } from '@/app/actions/customerActions';
 import { useICTransferRegionFilter } from '@/components/ic-transfer/shared/ICTransferFilterProvider';
 import { matchesSaleRegionFilter } from '@/lib/icTransfer/regionFilter';
+import { formatBranchDate, formatBranchDateTime } from '@/lib/businessTime';
 import { useApp } from '@/context/AppContext';
 import { getFormattedTxnId } from '@/lib/icTransferMappers';
 import {
@@ -381,7 +382,7 @@ export default function ICTransferBranch() {
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900">{getOrderCustomer(s)}</p>
                   <p className="mt-0.5 text-xs font-mono text-slate-500">{getFormattedTxnId(s.id, 'sale', s, branches, branchName)}</p>
-                  <p className="mt-0.5 text-xs text-slate-400">{new Date(s.createdAt || '').toLocaleString()}</p>
+                  <p className="mt-0.5 text-xs text-slate-400">{formatBranchDateTime(s.createdAt || '')}</p>
                 </div>
                 <div className="flex justify-between items-center rounded-xl bg-slate-50/70 p-2.5 text-xs text-slate-500">
                   <span>{s.settlementMode === 'metal' ? 'Metal' : 'IC'} · Units: <strong className="text-slate-700">{s.units.toLocaleString()}</strong></span>
@@ -415,7 +416,7 @@ export default function ICTransferBranch() {
       >
         {filteredSales.map((s) => (
           <tr key={s.id} onClick={() => handleView(s)} className="cursor-pointer hover:bg-slate-50/50 transition-colors border-b border-slate-100 last:border-0 group">
-            <td className={icTdClass('left')}>{new Date(s.createdAt || '').toLocaleDateString()}</td>
+            <td className={icTdClass('left')}>{formatBranchDate(s.createdAt || '')}</td>
             <td className={icTdClass('left')}><span className="font-semibold text-slate-900">{getOrderCustomer(s)}</span></td>
             <td className={icTdClass('left')}>
               <span className="text-xs font-medium text-slate-700">

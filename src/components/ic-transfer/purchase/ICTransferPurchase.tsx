@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import ICTransferDateFilterBar from '@/components/ic-transfer/shared/ICTransferDateFilterBar';
 import { resolveDateFilterRange, isDateInRange, getDateFilterLabel } from '@/lib/dateFilterRange';
-import { toBusinessDate } from '@/lib/businessTime';
+import { formatBranchDate, formatBranchTime, toBusinessDate } from '@/lib/businessTime';
 import ICTransferDealBookKpiStrips from '@/components/ic-transfer/shared/ICTransferDealBookKpiStrips';
 import { computePurchaseBookKpis, countPurchasesInRange } from '@/lib/icTransfer/dealBookKpis';
 import { useICTransferRegionFilter } from '@/components/ic-transfer/shared/ICTransferFilterProvider';
@@ -435,17 +435,10 @@ export default function ICTransferPurchase({ portalMode = 'admin', branchId }: P
             <td className={icTdClass('left')}>
               <div className="leading-tight">
                 <div className="text-xs font-medium text-slate-800">
-                  {new Date(p.createdAt || '').toLocaleDateString('en-GB', {
-                    day: '2-digit',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
+                  {formatBranchDate(p.createdAt || '')}
                 </div>
                 <div className="text-[10px] text-slate-400">
-                  {new Date(p.createdAt || '').toLocaleTimeString('en-US', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
+                  {formatBranchTime(p.createdAt || '')}
                 </div>
               </div>
             </td>
